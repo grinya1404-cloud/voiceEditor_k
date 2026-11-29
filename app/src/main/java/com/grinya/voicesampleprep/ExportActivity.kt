@@ -40,6 +40,10 @@ class ExportActivity : AppCompatActivity() {
         private var forcedStart = -1
         private var forcedEnd = -1
 
+        private var rawPcm: FloatArray? = null
+        private var rawSampleRate = 48000
+        private var rawName = "project"
+
         @JvmStatic
         fun setForcedInterval(start: Int, end: Int) {
             forcedStart = start
@@ -58,6 +62,15 @@ class ExportActivity : AppCompatActivity() {
             bankClips = clips
             bankName = name
             source = null
+        }
+
+        @JvmStatic
+        fun setRawPcm(pcm: FloatArray, sampleRate: Int, name: String) {
+            rawPcm = pcm
+            rawSampleRate = sampleRate
+            rawName = name
+            source = null
+            bankClips = null
         }
     }
 
@@ -104,8 +117,11 @@ class ExportActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val src = source
+        val raw = rawPcm
         val clips = bankClips
-        if (src == null && (clips == null || clips.isEmpty())) {
+
+        // Если ничего не передано — закрываем
+        if (src == null && raw == null && (clips == null || clips.isEmpty())) {
             finish()
             return
         }
@@ -118,12 +134,24 @@ class ExportActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_export)
 
-        if (src != null) {
+        // --- РЕЖИМ 1: Сырой PCM (экспорт проекта) ---
+        if (raw != null) {
+            findViewById<View>(R.id.rgMode).visibility = View.GONE
+            findViewById<RadioButton>(R.id.rbSingle).text = "Экспорт проекта"
+
+            // Скрываем ненужные настройки (битность/частота остаются, но можно оставить)
+            // originalMeta пустая, поэтому настройки по умолчанию (48кГц, 16 бит)
+        }
+        // --- РЕЖИМ 2: Обычный клип ---
+        else if (src != null) {
+            rawPcm = null //
             bankClips = null // D5
             originalMeta = AudioMeta.load(src.dir)
+
             if (forcedStartLocal != -1) {
                 findViewById<View>(R.id.rgMode).visibility = View.GONE
             }
+
             when (originalMeta.channels) {
                 1 -> findViewById<RadioButton>(R.id.rbTrueMono).isChecked = true
                 2 -> findViewById<RadioButton>(R.id.rbStereo).isChecked = true
@@ -160,7 +188,6 @@ class ExportActivity : AppCompatActivity() {
                 findViewById<RadioButton>(R.id.rbSingle).text = "Один файл (весь клип)"
             }
 
-            // --- Динамический текст для режима маркеров/интервалов ---
             val rbByMarkers = findViewById<RadioButton>(R.id.rbByMarkers)
             val intervalsCount = src.exportIntervals.size
             val markersCount = src.markers.size
@@ -173,19 +200,12 @@ class ExportActivity : AppCompatActivity() {
                 rbByMarkers.isEnabled = false
                 rbByMarkers.text = "По маркерам (нужно ≥ 2)"
             }
-
-        } else {
+        }
+        // --- РЕЖИМ 3: Банк ---
+        else {
             originalMeta = AudioMeta()
             findViewById<RadioButton>(R.id.rbSingle).text = "Один файл (весь клип)"
         }
-
-        // --- Обновляем текст чекбоксов с учетом настроек ---
-        val prefs = getSharedPreferences(SettingsActivity.PREFS, MODE_PRIVATE)
-        val fadeMs = prefs.getInt(SettingsActivity.KEY_FADE_MS, 5)
-        val normalizeTarget = prefs.getFloat(SettingsActivity.KEY_NORMALIZE_TARGET, 0.9f)
-
-        findViewById<CheckBox>(R.id.cbNormalize).text = "Нормализовать (пик $normalizeTarget)"
-        findViewById<CheckBox>(R.id.cbFade).text = "Fade $fadeMs мс по краям (анти-щелчок)"
 
         findViewById<View>(R.id.btnExport).setOnClickListener { startExport() }
         findViewById<View>(R.id.btnCancel).setOnClickListener { finish() }
@@ -230,6 +250,13 @@ class ExportActivity : AppCompatActivity() {
         findViewById<android.widget.RadioGroup>(R.id.rgBits).setOnCheckedChangeListener(resetListener)
         findViewById<android.widget.RadioGroup>(R.id.rgRate).setOnCheckedChangeListener(resetListener)
         findViewById<android.widget.RadioGroup>(R.id.rgChannels).setOnCheckedChangeListener(resetListener)
+
+        // Обновление текста чекбоксов
+        val prefs = getSharedPreferences(SettingsActivity.PREFS, MODE_PRIVATE)
+        val fadeMs = prefs.getInt(SettingsActivity.KEY_FADE_MS, 5)
+        val normalizeTarget = prefs.getFloat(SettingsActivity.KEY_NORMALIZE_TARGET, 0.9f)
+        findViewById<CheckBox>(R.id.cbNormalize).text = "Нормализовать (пик $normalizeTarget)"
+        findViewById<CheckBox>(R.id.cbFade).text = "Fade $fadeMs мс по краям (анти-щелчок)"
     }
 
     private fun startExport() {
@@ -238,12 +265,21 @@ class ExportActivity : AppCompatActivity() {
 
     private fun doExport(treeUri: Uri) {
         val settings = readSettings()
+
+        // --- РЕЖИМ 1: Сырой PCM (проект) ---
+        if (rawPcm != null) {
+            exportRawPcm(treeUri, settings)
+            return
+        }
+
+        // --- РЕЖИМ 2: Банк ---
         val clips = bankClips
         if (clips != null && clips.isNotEmpty()) {
             exportBank(treeUri, settings)
             return
         }
 
+        // --- РЕЖИМ 3: Обычный клип ---
         val src = source ?: return
 
         val ranges: List<IntArray> = if (forcedStartLocal != -1 && forcedEndLocal > forcedStartLocal) {
@@ -253,16 +289,16 @@ class ExportActivity : AppCompatActivity() {
         }
         if (ranges.isEmpty()) return
 
-        val dir = DocumentFile.fromTreeUri(this, treeUri)
+        val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, treeUri)
         val written = mutableListOf<String>()
         val failed = intArrayOf(0)
 
         Thread {
             ranges.forEachIndexed { idx, r ->
-                var fileName: String? = null
+                var fileName = ""
                 try {
-                    fileName = exportSingleRangeFromClip(treeUri, dir, src, r, idx + 1, settings)
-                    if (fileName != null) written.add(fileName) else failed[0]++
+                    val res = exportSingleRangeFromClip(treeUri, dir, src, r, idx + 1, settings)
+                    if (res != null) written.add(res) else failed[0]++
                 } catch (e: Exception) {
                     android.util.Log.e("EXPORT", "Failed for $fileName", e)
                     failed[0]++
@@ -436,5 +472,59 @@ class ExportActivity : AppCompatActivity() {
             btnMeta.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF2A2A2E.toInt())
             btnMeta.setTextColor(0xFFB0B0B0.toInt())
         }
+    }
+
+    private fun startExportRaw() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        treeLauncher.launch(intent)
+    }
+
+    private fun exportRawPcm(treeUri: Uri, settings: ExportSettings) {
+        val raw = rawPcm ?: return
+        val rate = rawSampleRate
+        val name = rawName
+
+        val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, treeUri)
+        val fileName = getUniqueName(dir, name, ".wav")
+        val fileUri = createFile(treeUri, fileName) ?: return
+
+        Toast.makeText(this, "Экспорт...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                val tmp = File.createTempFile("exp_raw_", ".wav", cacheDir)
+                try {
+                    WavWriter.write(
+                        tmp, raw, rate, settings.rate, settings.bits,
+                        settings.stereoMono, settings.trueMono, settings.normalize, settings.fade,
+                        settings.trimSilence, settings.denoise, settings.fadeMs, settings.normalizeTarget
+                    )
+
+                    contentResolver.openFileDescriptor(fileUri, "w")?.use { pfd ->
+                        FileOutputStream(pfd.fileDescriptor).use { out ->
+                            FileInputStream(tmp).use { input ->
+                                val buf = ByteArray(65536)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                        }
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this, "Экспортировано: $fileName", Toast.LENGTH_LONG).show()
+                        rawPcm = null // Очищаем после успеха
+                        finish()
+                    }
+                } finally {
+                    tmp.delete()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 }

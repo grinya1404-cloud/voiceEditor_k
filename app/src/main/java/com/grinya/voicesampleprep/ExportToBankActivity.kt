@@ -31,6 +31,22 @@ class ExportToBankActivity : AppCompatActivity() {
         private var selStart = -1
         private var selEnd = -1
 
+        private var rawPcm: FloatArray? = null
+        private var rawSampleRate = 48000
+        private var rawName = "project"
+
+        @JvmStatic
+        fun setRawPcm(pcm: FloatArray, sampleRate: Int, name: String) {
+            rawPcm = pcm
+            rawSampleRate = sampleRate
+            rawName = name
+            selStart = -1
+            selEnd = -1
+            forcedStart = -1
+            forcedEnd = -1
+            EditActivityHolder.current = null
+        }
+
         @JvmStatic
         fun setForcedInterval(start: Int, end: Int) {
             forcedStart = start
@@ -59,12 +75,18 @@ class ExportToBankActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_export_to_bank)
 
+        val isRawMode = rawPcm != null
         val c = EditActivityHolder.current
-        if (c == null) {
+
+        if (!isRawMode && c == null) {
             finish()
             return
         }
-        clip = c
+
+        if (!isRawMode) {
+            clip = c!!
+            rawPcm = null // <-- СБРОС: мы в обычном режиме, очищаем сырой PCM
+        }
 
         forcedStartLocal = forcedStart
         forcedEndLocal = forcedEnd
@@ -76,23 +98,22 @@ class ExportToBankActivity : AppCompatActivity() {
         selStart = -1
         selEnd = -1
 
-        if (forcedStartLocal != -1) {
+        if (isRawMode || forcedStartLocal != -1) {
             findViewById<View>(R.id.rgMode).visibility = View.GONE
         } else {
-            // Обновляем текст первой кнопки, если есть выделение
-            val rbSingle = findViewById<RadioButton>(R.id.rbSingle)
+            // Настраиваем режимы (как было)
+            val rbSelection = findViewById<RadioButton>(R.id.rbSingle)
             if (selStartLocal >= 0 && selEndLocal > selStartLocal) {
                 val durationMs = (selEndLocal - selStartLocal) * 1000 / clip.sampleRate
                 val m = durationMs / 60000
                 val s = (durationMs % 60000) / 1000
                 val r = durationMs % 1000
                 val timeStr = String.format(Locale.US, "%02d:%02d.%03d", m, s, r)
-                rbSingle.text = "Один файл (выделение $timeStr)"
+                rbSelection.text = "Один файл (выделение $timeStr)"
             } else {
-                rbSingle.text = "Один файл (весь клип)"
+                rbSelection.text = "Один файл (весь клип)"
             }
 
-            // --- Динамический текст для режима маркеров/интервалов ---
             val rbByMarkers = findViewById<RadioButton>(R.id.rbByMarkers)
             val intervalsCount = clip.exportIntervals.size
             val markersCount = clip.markers.size
@@ -137,6 +158,12 @@ class ExportToBankActivity : AppCompatActivity() {
     }
 
     private fun exportToBank(targetBank: Bank) {
+        val raw = rawPcm
+        if (raw != null) {
+            doExportRawToBank(targetBank, raw, rawSampleRate, rawName)
+            return
+        }
+
         val ranges: List<IntArray>
 
         if (forcedStartLocal != -1 && forcedEndLocal > forcedStartLocal) {
@@ -168,12 +195,9 @@ class ExportToBankActivity : AppCompatActivity() {
                 try {
                     val rangePcm = AudioOps.trim(clip.pcm, r[0], r[1])
 
-                    // Если один файл (выделение или весь), имя без _001
-                    val nameNoExt = if (ranges.size == 1) {
-                        ExportUtils.stripExt(clip.name)
-                    } else {
-                        ExportUtils.stripExt(clip.name) + "_" + String.format(Locale.US, "%03d", idx + 1)
-                    }
+                    val baseName = ExportUtils.stripExt(clip.name)
+                    val nameNoExt = if (ranges.size == 1) baseName
+                    else baseName + "_" + String.format(Locale.US, "%03d", idx + 1)
 
                     var outFile = File(targetBank.dir, "$nameNoExt.wav")
                     var counter = 1
@@ -242,5 +266,33 @@ class ExportToBankActivity : AppCompatActivity() {
             val name: TextView = v.findViewById(R.id.txtBankName)
             val info: TextView = v.findViewById(R.id.txtBankInfo)
         }
+    }
+
+    private fun doExportRawToBank(bank: Bank, pcm: FloatArray, sampleRate: Int, name: String) {
+        Toast.makeText(this, "Экспорт в банк...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                val clip = AudioClip("$name.wav", pcm, sampleRate)
+                val savedFile = bankManager.saveClipToBank(bank, clip, name)
+
+                val meta = AudioMeta()
+                meta.sampleRate = sampleRate
+                meta.channels = 2
+                meta.bits = 16
+                meta.format = "wav"
+                AudioMeta.save(savedFile, meta)
+
+                runOnUiThread {
+                    Toast.makeText(this, "Сохранено: ${savedFile.name}", Toast.LENGTH_SHORT).show()
+                    rawPcm = null
+                    finish()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 }

@@ -20,6 +20,9 @@ import com.grinya.voicesampleprep.model.ProjectManager
 import com.grinya.voicesampleprep.model.ProjectTrack
 import com.grinya.voicesampleprep.util.AudioInfoDialog
 import java.io.File
+import com.grinya.voicesampleprep.model.BankManager
+import com.grinya.voicesampleprep.ExportActivity
+import com.grinya.voicesampleprep.ExportToBankActivity
 
 class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener {
 
@@ -88,6 +91,12 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         project?.let { mtPlayer?.prepare(it) }
 
         // Кнопки
+        findViewById<ImageButton>(R.id.btnSave).setOnLongClickListener {
+            // Долгий тап по "Сохранить" = Экспорт
+            exportProject()
+            true
+        }
+
         findViewById<ImageButton>(R.id.btnLock).setOnClickListener {
             isEditMode = !isEditMode
             wave?.setEditMode(isEditMode)
@@ -95,6 +104,32 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 if (isEditMode) 0xFF9C27B0.toInt() else 0xFF808080.toInt()
             )
             Toast.makeText(this, if (isEditMode) "Режим редактирования" else "Режим просмотра", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { v ->
+            val popup = androidx.appcompat.widget.PopupMenu(this, v)
+            popup.menu.add(0, 1, 0, "Сохранить")
+            popup.menu.add(0, 2, 0, "Экспорт")
+            popup.menu.add(0, 3, 0, "Экспорт в банк")
+
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> {
+                        saveProject()
+                        true
+                    }
+                    2 -> {
+                        exportProject()
+                        true
+                    }
+                    3 -> {
+                        exportProjectToBank()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            popup.show()
         }
 
         findViewById<Button>(R.id.btnL).setOnClickListener { toggleMute() }
@@ -308,6 +343,203 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
     override fun onTrackMoved() {
         isChanged = true
+    }
+
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            result.data?.data?.let { uri -> exportProjectToUri(uri) }
+        }
+    }
+    private fun exportProject() {
+        val p = project ?: return
+        val totalFrames = p.totalFrames()
+        if (totalFrames <= 0) return
+
+        Toast.makeText(this, "Подготовка...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                // Микшируем проект
+                val mixed = FloatArray(totalFrames * 2)
+                for (track in p.tracks) {
+                    val pcm = track.clip.pcm
+                    val start = track.startOffsetFrames
+                    for (i in 0 until pcm.size step 2) {
+                        val destIdx = (start * 2) + i
+                        if (destIdx + 1 < mixed.size) {
+                            mixed[destIdx] += pcm[i]
+                            mixed[destIdx + 1] += pcm[i + 1]
+                        }
+                    }
+                }
+
+                runOnUiThread {
+                    ExportActivity.setRawPcm(mixed, p.sampleRate, p.name)
+                    startActivity(Intent(this, ExportActivity::class.java))
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun exportProjectToUri(treeUri: android.net.Uri) {
+        val p = project ?: return
+        val totalFrames = p.totalFrames()
+        if (totalFrames <= 0) return
+
+        Toast.makeText(this, "Экспорт...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                // 1. Микшируем все треки (без mute/solo, экспортируем всё)
+                val mixed = FloatArray(totalFrames * 2)
+                for (track in p.tracks) {
+                    val pcm = track.clip.pcm
+                    val start = track.startOffsetFrames
+                    for (i in 0 until pcm.size step 2) {
+                        val destIdx = (start * 2) + i
+                        if (destIdx + 1 < mixed.size) {
+                            mixed[destIdx] += pcm[i]
+                            mixed[destIdx + 1] += pcm[i + 1]
+                        }
+                    }
+                }
+
+                // 2. Нормализация
+                var maxAmp = 0f
+                for (v in mixed) {
+                    val a = kotlin.math.abs(v)
+                    if (a > maxAmp) maxAmp = a
+                }
+                if (maxAmp > 1.0f) {
+                    val mul = 1.0f / maxAmp
+                    for (i in mixed.indices) mixed[i] *= mul
+                }
+
+                // 3. Сохраняем в WAV
+                val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, treeUri)
+                val fileName = "${p.name}_export.wav"
+                val fileUri = dir?.createFile("audio/wav", fileName)?.uri
+
+                if (fileUri != null) {
+                    val tmp = java.io.File(cacheDir, "export_tmp.wav")
+                    com.grinya.voicesampleprep.audio.WavWriter.write(
+                        tmp, mixed, p.sampleRate, p.sampleRate, 16, false, false, false, false, false
+                    )
+
+                    contentResolver.openFileDescriptor(fileUri, "w")?.use { pfd ->
+                        java.io.FileOutputStream(pfd.fileDescriptor).use { out ->
+                            java.io.FileInputStream(tmp).use { input ->
+                                val buf = ByteArray(65536)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                        }
+                    }
+                    tmp.delete()
+                }
+
+                runOnUiThread {
+                    Toast.makeText(this, "Экспортировано: $fileName", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка экспорта: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun exportProjectToBank() {
+        val p = project ?: return
+        val totalFrames = p.totalFrames()
+        if (totalFrames <= 0) return
+
+        Toast.makeText(this, "Подготовка...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                val mixed = FloatArray(totalFrames * 2)
+                for (track in p.tracks) {
+                    val pcm = track.clip.pcm
+                    val start = track.startOffsetFrames
+                    for (i in 0 until pcm.size step 2) {
+                        val destIdx = (start * 2) + i
+                        if (destIdx + 1 < mixed.size) {
+                            mixed[destIdx] += pcm[i]
+                            mixed[destIdx + 1] += pcm[i + 1]
+                        }
+                    }
+                }
+
+                runOnUiThread {
+                    ExportToBankActivity.setRawPcm(mixed, p.sampleRate, p.name)
+                    startActivity(Intent(this, ExportToBankActivity::class.java))
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun doExportToBank(p: AudioProject, bank: com.grinya.voicesampleprep.model.Bank) {
+        val totalFrames = p.totalFrames()
+        Toast.makeText(this, "Экспорт в банк...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                // 1. Микшируем
+                val mixed = FloatArray(totalFrames * 2)
+                for (track in p.tracks) {
+                    val pcm = track.clip.pcm
+                    val start = track.startOffsetFrames
+                    for (i in 0 until pcm.size step 2) {
+                        val destIdx = (start * 2) + i
+                        if (destIdx + 1 < mixed.size) {
+                            mixed[destIdx] += pcm[i]
+                            mixed[destIdx + 1] += pcm[i + 1]
+                        }
+                    }
+                }
+
+                // 2. Нормализация
+                var maxAmp = 0f
+                for (v in mixed) {
+                    val a = kotlin.math.abs(v)
+                    if (a > maxAmp) maxAmp = a
+                }
+                if (maxAmp > 1.0f) {
+                    val mul = 1.0f / maxAmp
+                    for (i in mixed.indices) mixed[i] *= mul
+                }
+
+                // 3. Сохраняем как WAV в банк
+                val clip = com.grinya.voicesampleprep.model.AudioClip(
+                    "${p.name}_mix.wav",
+                    mixed,
+                    p.sampleRate
+                )
+                val savedFile = BankManager(this).saveClipToBank(bank, clip, "${p.name}_mix")
+
+                runOnUiThread {
+                    Toast.makeText(this, "Сохранено: ${savedFile.name}", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
 }
