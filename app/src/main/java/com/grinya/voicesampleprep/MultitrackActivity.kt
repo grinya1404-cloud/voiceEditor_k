@@ -1,36 +1,35 @@
-package com.grinya.voicesampleprep.edit
+package com.grinya.voicesampleprep
 
+import android.view.View
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import com.grinya.voicesampleprep.R
-import com.grinya.voicesampleprep.audio.AudioDecoder
-import com.grinya.voicesampleprep.audio.WavWriter
+import com.grinya.voicesampleprep.audio.AudioPlayer
+import com.grinya.voicesampleprep.audio.MultitrackPlayer
+import com.grinya.voicesampleprep.edit.EditActivityHolder
+import com.grinya.voicesampleprep.edit.MultitrackWaveformView
 import com.grinya.voicesampleprep.model.AudioProject
 import com.grinya.voicesampleprep.model.ProjectManager
 import com.grinya.voicesampleprep.model.ProjectTrack
 import com.grinya.voicesampleprep.util.AudioInfoDialog
 import java.io.File
-import java.io.FileOutputStream
-import android.widget.ImageButton
-import android.view.View
-import com.grinya.voicesampleprep.audio.MultitrackPlayer
-import com.grinya.voicesampleprep.audio.AudioPlayer
 
 class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener {
 
     private var wave: MultitrackWaveformView? = null
     private var project: AudioProject? = null
     private var activeTrack: ProjectTrack? = null
-    private var isEditMode = false
     private var mtPlayer: MultitrackPlayer? = null
-    private var isLeftEnabled = true
-    private var isRightEnabled = true
+
+    private var isChanged = false
+    private var isEditMode = false
 
     private val importLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -44,6 +43,13 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_multitrack)
 
+        // Перехват кнопки "Назад"
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    confirmExit()
+                }
+        })
+
         val projectDirPath = intent.getStringExtra("projectDir")
         if (projectDirPath == null) {
             finish()
@@ -52,161 +58,165 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
         val dir = java.io.File(projectDirPath)
         if (!dir.exists()) {
-            Toast.makeText(this, "Папка не найдена", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
 
-        try {
-            project = com.grinya.voicesampleprep.model.ProjectManager.loadProject(dir)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Ошибка загрузки: ${e.message}", Toast.LENGTH_LONG).show()
-            finish()
-            return
-        }
-
-        mtPlayer = MultitrackPlayer()
-        mtPlayer?.setListener(object : AudioPlayer.Listener {
-                override fun onPosition(positionMs: Int) {
-                    val frame = (positionMs * project!!.sampleRate / 1000)
-                    wave?.setPlayheadFrame(frame)
-                }
-                override fun onEnded() {
-                    // Сброс иконки Play
-                    findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay).setImageResource(android.R.drawable.ic_media_play)
-                }
-                override fun onStateChanged(playing: Boolean) {
-                    val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-                    findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay).setImageResource(icon)
-                }
-        })
-
-        mtPlayer?.prepare(project!!)
-
-        findViewById<View>(R.id.btnPlay).setOnClickListener {
-            if (mtPlayer?.isPlaying() == true) {
-                mtPlayer?.pause()
-            } else {
-                mtPlayer?.play()
-            }
-        }
-
-        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
+        project = ProjectManager.loadProject(dir)
 
         wave = findViewById(R.id.waveMultitrack)
         wave?.setListener(this)
         wave?.setProject(project)
 
-        // --- Кнопка-замок (режим редактирования) ---
-        // Замок
-        val btnLock = findViewById<ImageButton>(R.id.btnLock)
-        btnLock.setOnClickListener {
+        // Плеер
+        mtPlayer = MultitrackPlayer()
+        mtPlayer?.setListener(object : AudioPlayer.Listener {
+                override fun onPosition(positionMs: Int) {
+                    val frame = (positionMs * (project?.sampleRate ?: 48000) / 1000)
+                    wave?.setPlayheadFrame(frame)
+                }
+                override fun onEnded() {
+                    findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
+                    .setImageResource(android.R.drawable.ic_media_play)
+                }
+                override fun onStateChanged(playing: Boolean) {
+                    val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+                    findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
+                    .setImageResource(icon)
+                }
+        })
+        project?.let { mtPlayer?.prepare(it) }
+
+        // Кнопки
+        findViewById<ImageButton>(R.id.btnLock).setOnClickListener {
             isEditMode = !isEditMode
             wave?.setEditMode(isEditMode)
-            btnLock.setColorFilter(
-                if (isEditMode) 0xFF9C27B0.toInt() // Фиолетовый (открыт)
-                else 0xFF808080.toInt()            // Серый (закрыт)
+            findViewById<ImageButton>(R.id.btnLock).setColorFilter(
+                if (isEditMode) 0xFF9C27B0.toInt() else 0xFF808080.toInt()
             )
-            Toast.makeText(
-                this,
-                if (isEditMode) "Режим редактирования ВКЛ" else "Режим просмотра",
-                Toast.LENGTH_SHORT
-            ).show()
+            Toast.makeText(this, if (isEditMode) "Режим редактирования" else "Режим просмотра", Toast.LENGTH_SHORT).show()
         }
 
-        // --- Кнопка добавления трека ---
-        findViewById<Button>(R.id.btnAddTrack).setOnClickListener { pickTrackToAdd() }
-
+        findViewById<Button>(R.id.btnL).setOnClickListener { toggleMute() }
+        findViewById<Button>(R.id.btnR).setOnClickListener { toggleSolo() }
+        findViewById<View>(R.id.btnPlay).setOnClickListener {
+            if (mtPlayer?.isPlaying() == true) mtPlayer?.pause() else mtPlayer?.play()
+        }
         findViewById<View>(R.id.btnStop).setOnClickListener {
             mtPlayer?.stop()
             wave?.setPlayheadFrame(0)
         }
+        findViewById<View>(R.id.btnAddTrack).setOnClickListener { pickTrackToAdd() }
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { confirmExit() }
+        findViewById<ImageButton>(R.id.btnSave).setOnClickListener { saveProject() }
+        findViewById<ImageButton>(R.id.btnUndo).setOnClickListener { Toast.makeText(this, "Undo", Toast.LENGTH_SHORT).show() }
+        findViewById<ImageButton>(R.id.btnRedo).setOnClickListener { Toast.makeText(this, "Redo", Toast.LENGTH_SHORT).show() }
+        findViewById<ImageButton>(R.id.btnInfo).setOnClickListener {
+            project?.let { Toast.makeText(this, "Треков: ${it.tracks.size}", Toast.LENGTH_SHORT).show() }
+        }
 
-        // Каналы L/R
-        // Кнопки L/R (теперь Mute/Solo)
-        val btnL = findViewById<Button>(R.id.btnL)
+        updateSoloButtonState()
+    }
+    private fun saveProject() {
+        val p = project ?: return
+        ProjectManager.saveProject(p)
+        isChanged = false
+        Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun confirmExit() {
+        if (isChanged) {
+            AlertDialog.Builder(this)
+            .setTitle("Сохранить проект?")
+            .setMessage("В проекте есть несохранённые изменения.")
+            .setPositiveButton("Сохранить") { _, _ ->
+                saveProject()
+                finish()
+            }
+            .setNegativeButton("Выйти без сохранения") { _, _ -> finish() }
+            .setNeutralButton("Отмена", null)
+            .show()
+        } else {
+            finish()
+        }
+    }
+
+    private fun toggleMute() {
+        val track = activeTrack ?: run {
+            Toast.makeText(this, "Сначала выберите трек", Toast.LENGTH_SHORT).show()
+            return
+        }
+        track.isMuted = !track.isMuted
+        isChanged = true
+        refreshPlayer()
+        updateSoloButtonState()
+    }
+
+    private fun toggleSolo() {
+        val track = activeTrack ?: run {
+            Toast.makeText(this, "Сначала выберите трек", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val newSolo = !track.isSolo
+        project?.tracks?.forEach { it.isSolo = false }
+        track.isSolo = newSolo
+        isChanged = true
+        refreshPlayer()
+        updateSoloButtonState()
+    }
+
+    private fun updateSoloButtonState() {
         val btnR = findViewById<Button>(R.id.btnR)
+        val hasAnySolo = project?.tracks?.any { it.isSolo } == true
+        btnR.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            if (hasAnySolo) 0xFFFF3B30.toInt() else 0xAAFFB300.toInt()
+        )
+    }
 
-        btnL.setOnClickListener {
-            val track = activeTrack ?: run {
-                Toast.makeText(this, "Сначала выберите трек", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            track.isMuted = !track.isMuted
-            btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (track.isMuted) 0xFF555555.toInt() else 0xAAFFB300.toInt()
-            )
-            refreshPlayer()
-            wave?.invalidate() // Перерисовать волну с новым цветом
-        }
+    private fun refreshPlayer() {
+        val p = project ?: return
+        val wasPlaying = mtPlayer?.isPlaying() == true
+        mtPlayer?.pause()
+        mtPlayer?.prepare(p)
+        if (wasPlaying) mtPlayer?.play()
+        wave?.invalidate()
+    }
 
-        btnR.setOnClickListener {
-            val track = activeTrack ?: run {
-                Toast.makeText(this, "Сначала выберите трек", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            track.isSolo = !track.isSolo
-            btnR.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (track.isSolo) 0xFFFF3B30.toInt() else 0xAAFFB300.toInt()
-            )
-            refreshPlayer()
-            wave?.invalidate()
-        }
+    // --- Выбор трека и меню ---
+    override fun onTrackSelected(track: ProjectTrack) {
+        activeTrack = track
+        val btnL = findViewById<Button>(R.id.btnL)
+        btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            if (track.isMuted) 0xFF555555.toInt() else 0xAAFFB300.toInt()
+        )
+        updateSoloButtonState()
+    }
 
-        // Заглушки для верхнего меню
-        findViewById<View>(R.id.btnUndo).setOnClickListener { Toast.makeText(this, "Undo (в разработке)", Toast.LENGTH_SHORT).show() }
-        findViewById<View>(R.id.btnRedo).setOnClickListener { Toast.makeText(this, "Redo (в разработке)", Toast.LENGTH_SHORT).show() }
-        findViewById<View>(R.id.btnInfo).setOnClickListener { Toast.makeText(this, "Инфо (в разработке)", Toast.LENGTH_SHORT).show() }
-        findViewById<View>(R.id.btnSave).setOnClickListener {
-            project?.let {
-                ProjectManager.saveProject(it)
-                Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
-            }
-        }
-
+    override fun onTrackLongPressed(track: ProjectTrack) {
+        activeTrack = track
+        showTrackActions(track)
     }
 
     private fun showTrackActions(track: ProjectTrack) {
         val items = arrayOf(
             "Редактировать",
             "Инфо",
-            "Сдвинуть влево (0.1с)",
-            "Сдвинуть вправо (0.1с)",
-            "Сдвинуть влево (1с)",
-            "Сдвинуть вправо (1с)",
             "Удалить из проекта"
         )
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
         .setTitle(track.displayName)
         .setItems(items) { _, which ->
             when (which) {
                 0 -> openEditor(track)
-                1 -> showTrackInfo(track)
-                2 -> shiftTrack(track, -0.1)
-                3 -> shiftTrack(track, 0.1)
-                4 -> shiftTrack(track, -1.0)
-                5 -> shiftTrack(track, 1.0)
-                6 -> deleteTrack(track)
+                1 -> AudioInfoDialog.show(this, track.clip, -1, -1)
+                2 -> deleteTrack(track)
             }
         }.show()
     }
 
-    private fun shiftTrack(track: ProjectTrack, seconds: Double) {
-        val p = project ?: return
-        val deltaFrames = (seconds * p.sampleRate).toInt()
-        track.startOffsetFrames = (track.startOffsetFrames + deltaFrames).coerceAtLeast(0)
-        wave?.invalidate() // Перерисовать
-        Toast.makeText(this, "Сдвинут на ${seconds}с", Toast.LENGTH_SHORT).show()
-    }
-
     private fun openEditor(track: ProjectTrack) {
-        // Передаем клип в EditActivity
         EditActivityHolder.current = track.clip
-        startActivity(Intent(this, EditActivity::class.java))
-    }
-
-    private fun showTrackInfo(track: ProjectTrack) {
-        AudioInfoDialog.show(this, track.clip, -1, -1)
+        startActivity(Intent(this, com.grinya.voicesampleprep.edit.EditActivity::class.java))
     }
 
     private fun deleteTrack(track: ProjectTrack) {
@@ -220,8 +230,22 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 val meta = File(file.absolutePath + ".meta")
                 if (meta.exists()) meta.delete()
             }
+            project?.tracks?.remove(track)
+            isChanged = true
             reloadProject()
         }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun reloadProject() {
+        val dir = project?.dir ?: return
+        try {
+            project = ProjectManager.loadProject(dir)
+            wave?.setProject(project)
+            project?.let { mtPlayer?.prepare(it) }
+            updateSoloButtonState()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Ошибка перезагрузки: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun pickTrackToAdd() {
@@ -237,14 +261,13 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     private fun importTrackToProject(uri: Uri) {
         val p = project ?: return
         val projectDir = p.dir ?: return
-
-        Toast.makeText(this, "Импорт трека...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Импорт...", Toast.LENGTH_SHORT).show()
 
         Thread {
             try {
                 val tmp = File(cacheDir, "track_import_tmp")
                 contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tmp).use { output ->
+                    java.io.FileOutputStream(tmp).use { output ->
                         val buf = ByteArray(8192)
                         while (true) {
                             val n = input.read(buf)
@@ -253,8 +276,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                         }
                     }
                 }
-
-                val r = AudioDecoder.decode(tmp)
+                val r = com.grinya.voicesampleprep.audio.AudioDecoder.decode(tmp)
                 tmp.delete()
 
                 var name = "track_${System.currentTimeMillis()}"
@@ -264,10 +286,10 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     out = File(projectDir, "${name}_$counter.wav")
                     counter++
                 }
-
-                WavWriter.write(out, r.pcm, r.sampleRate, r.sampleRate, 16, false, false, false, false, false)
+                com.grinya.voicesampleprep.audio.WavWriter.write(out, r.pcm, r.sampleRate, r.sampleRate, 16, false, false, false, false, false)
 
                 runOnUiThread {
+                    isChanged = true
                     reloadProject()
                     Toast.makeText(this, "Трек добавлен", Toast.LENGTH_SHORT).show()
                 }
@@ -279,65 +301,13 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         }.start()
     }
 
-    private fun reloadProject() {
-        val dir = project?.dir ?: return
-        try {
-            project = ProjectManager.loadProject(dir)
-            wave?.setProject(project)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Ошибка перезагрузки: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // Перезагружаем проект, чтобы увидеть изменения после редактирования
-        if (project != null) {
-            val dir = project?.dir ?: return
-            try {
-                val newProject = ProjectManager.loadProject(dir)
-                project = newProject
-                wave?.setProject(newProject)
-            } catch (e: Exception) {
-                Toast.makeText(this, "Ошибка обновления: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    // override fun onTrackSelected(track: ProjectTrack) {
-    //     activeTrack = track
-    //     // Toast.makeText(this, "Выбран: ${track.displayName}", Toast.LENGTH_SHORT).show()
-    // }
-
-    override fun onTrackSelected(track: ProjectTrack) {
-        activeTrack = track
-        // Обновляем кнопки
-        val btnL = findViewById<Button>(R.id.btnL)
-        val btnR = findViewById<Button>(R.id.btnR)
-        btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            if (!track.isMuted) 0xAAFFB300.toInt() else 0xAA1A1A1E.toInt()
-        )
-        btnR.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            if (!track.isSolo) 0xAAFFB300.toInt() else 0xAA1A1A1E.toInt()
-        )
-    }
-
-    override fun onTrackLongPressed(track: ProjectTrack) {
-        activeTrack = track
-        showTrackActions(track) // Показываем меню (Редактировать, Инфо, Удалить)
-    }
-
     override fun onSeek(frame: Int) {
         mtPlayer?.seekToFrame(frame)
         wave?.setPlayheadFrame(frame)
     }
-    private fun refreshPlayer() {
-        val p = project ?: return
-        val wasPlaying = mtPlayer?.isPlaying() == true
-        mtPlayer?.pause()
-        mtPlayer?.prepare(p)
-        if (wasPlaying) mtPlayer?.play()
-        wave?.invalidate()
+
+    override fun onTrackMoved() {
+        isChanged = true
     }
 
 }

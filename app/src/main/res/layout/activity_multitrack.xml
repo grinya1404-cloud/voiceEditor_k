@@ -139,7 +139,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_margin="16dp"
-        android:text="+ Добавить трек"
+        android:text=" + "
         android:backgroundTint="@color/accent"
         android:textColor="@color/bg" />
 

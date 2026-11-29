@@ -24,6 +24,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
         fun onTrackSelected(track: ProjectTrack)
         fun onTrackLongPressed(track: ProjectTrack)
         fun onSeek(frame: Int)
+        fun onTrackMoved()
     }
 
     private var listener: Listener? = null
@@ -39,6 +40,9 @@ class MultitrackWaveformView @JvmOverloads constructor(
     private var isEditMode = false
     private var playheadFrame = 0
 
+    // Линейка
+    private var rulerHeightPx = (24 * resources.displayMetrics.density).toInt()
+
     // Жесты и перетаскивание
     private var gestureDetector: GestureDetector? = null
     private var scaleDetector: ScaleGestureDetector? = null
@@ -53,64 +57,69 @@ class MultitrackWaveformView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2f * resources.displayMetrics.density
     }
-    private val pWaveFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFB300.toInt()
-        style = Paint.Style.FILL
+    private val pRulerBg = Paint().apply { color = 0xFF1A1A1E.toInt(); style = Paint.Style.FILL }
+    private val pRulerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF808080.toInt()
+        textSize = 10f * resources.displayMetrics.density
+    }
+    private val pGrid = Paint().apply { color = 0xFF1F1F22.toInt(); strokeWidth = 1f }
+    private val pCenterLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x55FFFFFF.toInt()
+        strokeWidth = 1f * resources.displayMetrics.density
+        style = Paint.Style.STROKE
+    }
+    private val pPlayhead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFF3B30.toInt()
+        strokeWidth = 2f * resources.displayMetrics.density
+        style = Paint.Style.STROKE
     }
     private val pTrackName = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x88FFFFFF.toInt() // Полупрозрачный белый
+        color = 0x88FFFFFF.toInt()
         textSize = 14f * resources.displayMetrics.density
         typeface = android.graphics.Typeface.DEFAULT_BOLD
     }
-    private val pGrid = Paint().apply { color = 0xFF1F1F22.toInt(); strokeWidth = 1f }
 
     init {
         setBackgroundColor(0xFF0E0E10.toInt())
 
-        // 1. Зум
         scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                override fun onScale(detector: ScaleGestureDetector): Boolean {
-                    if (project == null) return true
-                    val oldFpp = viewFramesPerPixel
-                    var newFpp = oldFpp / detector.scaleFactor
-                    val minFpp = 1.0 / 8.0
-                    val maxFpp = max(1, project?.totalFrames() ?: 1).toDouble()
-                    if (newFpp < minFpp) newFpp = minFpp
-                    if (newFpp > maxFpp) newFpp = maxFpp
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (project == null) return true
+                val oldFpp = viewFramesPerPixel
+                var newFpp = oldFpp / detector.scaleFactor
+                val minFpp = 1.0 / 8.0
+                val maxFpp = max(1, project?.totalFrames() ?: 1).toDouble()
+                if (newFpp < minFpp) newFpp = minFpp
+                if (newFpp > maxFpp) newFpp = maxFpp
 
-                    val fx = detector.focusX - paddingPx
-                    val focusFrame = viewStartFrame + fx * oldFpp
-                    viewStartFrame = focusFrame - fx * newFpp
-                    viewFramesPerPixel = newFpp
-                    clampView()
-                    invalidate()
-                    return true
-                }
+                val fx = detector.focusX - paddingPx
+                val focusFrame = viewStartFrame + fx * oldFpp
+                viewStartFrame = focusFrame - fx * newFpp
+                viewFramesPerPixel = newFpp
+                clampView()
+                invalidate()
+                return true
+            }
         })
 
-        // 2. Тапы (двойной тап для зума, долгий для меню/драга)
         gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDoubleTap(e: MotionEvent): Boolean {
-                    zoomToFit()
-                    return true
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                zoomToFit()
+                return true
+            }
+            override fun onLongPress(e: MotionEvent) {
+                val track = findTrackAt(e.x, e.y) ?: return
+                activeTrack = track
+                invalidate()
+                if (isEditMode) {
+                    draggingTrack = track
+                    dragStartOffset = track.startOffsetFrames
+                    dragStartTouchX = e.x
+                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                } else {
+                    listener?.onTrackLongPressed(track)
                 }
-
-                override fun onLongPress(e: MotionEvent) {
-                    val track = findTrackAt(e.x, e.y) ?: return
-                    activeTrack = track
-                    invalidate()
-
-                    if (isEditMode) {
-                        // Режим редактирования -> захватываем для драга
-                        draggingTrack = track
-                        dragStartOffset = track.startOffsetFrames
-                        dragStartTouchX = e.x
-                        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                    } else {
-                        // Режим просмотра -> меню
-                        listener?.onTrackLongPressed(track)
-                    }
-                }
+            }
         })
     }
 
@@ -119,23 +128,23 @@ class MultitrackWaveformView @JvmOverloads constructor(
         activeTrack = p?.tracks?.firstOrNull()
         viewStartFrame = 0.0
         viewFramesPerPixel = 1.0
-        post { zoomToFit() } // Сжимаем, когда View узнает свои размеры
+        post { zoomToFit() }
         invalidate()
     }
 
-    fun setEditMode(enabled: Boolean) {
-        isEditMode = enabled
+    fun setEditMode(enabled: Boolean) { isEditMode = enabled; invalidate() }
+
+    fun setPlayheadFrame(frame: Int) {
+        playheadFrame = frame
         invalidate()
     }
 
-    /** Сжимает проект так, чтобы он весь влез на экран */
     fun zoomToFit() {
         val p = project ?: return
         val totalFrames = p.totalFrames()
         if (totalFrames <= 0) return
         val visibleWidth = width - 2 * paddingPx
         if (visibleWidth <= 0) return
-
         viewFramesPerPixel = totalFrames.toDouble() / visibleWidth
         viewStartFrame = 0.0
         invalidate()
@@ -145,22 +154,19 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val p = project ?: return
         val totalFrames = p.totalFrames()
         if (totalFrames <= 0) { viewStartFrame = 0.0; return }
-
         val visibleWidth = width - 2 * paddingPx
         if (visibleWidth <= 0) return
         val visibleFrames = visibleWidth * viewFramesPerPixel
         val maxStart = max(0.0, totalFrames - visibleFrames)
-
         if (viewStartFrame < 0) viewStartFrame = 0.0
         if (viewStartFrame > maxStart) viewStartFrame = maxStart
     }
 
-    /** Находит трек под координатами (X, Y) */
     private fun findTrackAt(x: Float, y: Float): ProjectTrack? {
         val p = project ?: return null
         val lanes = p.laneCount()
-        val laneHeight = height.toFloat() / lanes
-        val laneIndex = (y / laneHeight).toInt()
+        val laneHeight = (height - rulerHeightPx).toFloat() / lanes
+        val laneIndex = ((y - rulerHeightPx) / laneHeight).toInt()
 
         if (laneIndex in 0 until lanes) {
             for (track in p.tracks) {
@@ -168,10 +174,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     val trackStartX = paddingPx + ((track.startOffsetFrames - viewStartFrame) / viewFramesPerPixel).toFloat()
                     val trackWidthPx = track.clip.frameCount() / viewFramesPerPixel
                     val trackEndX = trackStartX + trackWidthPx
-
-                    if (x >= trackStartX && x <= trackEndX) {
-                        return track // Нашли!
-                    }
+                    if (x >= trackStartX && x <= trackEndX) return track
                 }
             }
         }
@@ -192,7 +195,6 @@ class MultitrackWaveformView @JvmOverloads constructor(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastTouchX = e.x
-                // Выделяем трек при касании (чтобы была рамка)
                 val track = findTrackAt(e.x, e.y)
                 if (track != null) {
                     activeTrack = track
@@ -201,19 +203,16 @@ class MultitrackWaveformView @JvmOverloads constructor(
                 }
                 val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
                 listener?.onSeek(frame)
-
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dt = draggingTrack
                 if (dt != null) {
-                    // Двигаем трек
                     val dx = e.x - dragStartTouchX
                     val deltaFrames = (dx * viewFramesPerPixel).toInt()
                     dt.startOffsetFrames = (dragStartOffset + deltaFrames).coerceAtLeast(0)
                     invalidate()
                 } else {
-                    // Скроллим проект
                     val dx = lastTouchX - e.x
                     viewStartFrame += dx * viewFramesPerPixel
                     lastTouchX = e.x
@@ -224,7 +223,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (draggingTrack != null) {
-                    project?.let { ProjectManager.saveProject(it) }
+                    listener?.onTrackMoved()
                     draggingTrack = null
                 }
                 return true
@@ -241,50 +240,69 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val p = project ?: return
         if (p.tracks.isEmpty()) return
 
+        // Линейка
+        canvas.drawRect(0f, 0f, w.toFloat(), rulerHeightPx.toFloat(), pRulerBg)
+        drawRuler(canvas, w, p)
+
+        // Контент под линейкой
+        canvas.save()
+        canvas.translate(0f, rulerHeightPx.toFloat())
+
         val lanes = p.laneCount()
-        val laneHeight = h.toFloat() / lanes
+        val laneHeight = (h - rulerHeightPx).toFloat() / lanes
 
         // Сетка
-        drawGrid(canvas, w, h, p)
+        drawGrid(canvas, w, (h - rulerHeightPx), p)
 
-        // Треки
-        // Треки
+        // Волны
         for (track in p.tracks) {
             val laneTop = track.laneIndex * laneHeight
             val laneCenterY = laneTop + laneHeight / 2
             val halfH = laneHeight / 2 - 6
 
-            // Рамка активного трека
             if (track === activeTrack) {
                 canvas.drawRect(0f, laneTop, w.toFloat(), laneTop + laneHeight, pActiveBorder)
             }
 
-            // Смещение трека
             val trackStartX = paddingPx + ((track.startOffsetFrames - viewStartFrame) / viewFramesPerPixel).toFloat()
-
-            // Цвет волны в зависимости от состояния
             val waveColor = when {
-                track.isMuted -> 0xFF555555.toInt() // Серый (отключен)
-                track.isSolo -> 0xFFFF3B30.toInt()  // Красный (соло)
-                else -> 0xFFFFB300.toInt()          // Оранжевый (обычный)
+                track.isMuted -> 0xFF555555.toInt()
+                track.isSolo -> 0xFFFF3B30.toInt()
+                else -> 0xFFFFB300.toInt()
             }
 
             drawWaveformBlocks(canvas, track, trackStartX, laneCenterY, halfH, w, waveColor)
-            // Отрисовка волны (передаем цвет)
-            drawWaveformBlocks(canvas, track, trackStartX, laneCenterY, halfH, w, waveColor)
-
-            // Название трека
             canvas.drawText(track.displayName, paddingPx + 8f, laneTop + 20f * resources.displayMetrics.density, pTrackName)
         }
+
+        // Центральная линия
+        val centerX = w / 2f
+        canvas.drawLine(centerX, 0f, centerX, (h - rulerHeightPx).toFloat(), pCenterLine)
+
         // Playhead
         val playheadX = paddingPx + ((playheadFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
         if (playheadX >= paddingPx && playheadX <= w - paddingPx) {
-            val pPlayhead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFFFF3B30.toInt()
-                strokeWidth = 2f * resources.displayMetrics.density
-                style = Paint.Style.STROKE
+            canvas.drawLine(playheadX, 0f, playheadX, (h - rulerHeightPx).toFloat(), pPlayhead)
+        }
+
+        canvas.restore()
+    }
+
+    private fun drawRuler(canvas: Canvas, w: Int, p: AudioProject) {
+        val sr = p.sampleRate
+        if (sr <= 0) return
+        val stepSec = 1.0
+        val stepFrames = stepSec * sr
+        val total = p.totalFrames()
+        var f = 0.0
+        while (f <= total) {
+            val x = paddingPx + ((f - viewStartFrame) / viewFramesPerPixel).toFloat()
+            if (x >= paddingPx && x <= w - paddingPx) {
+                canvas.drawLine(x, (rulerHeightPx - 6).toFloat(), x, rulerHeightPx.toFloat(), pGrid)
+                val label = "${f.toInt() / sr}с"
+                canvas.drawText(label, x + 2, (rulerHeightPx - 8).toFloat(), pRulerText)
             }
-            canvas.drawLine(playheadX, 0f, playheadX, h.toFloat(), pPlayhead)
+            f += stepFrames
         }
     }
 
@@ -304,15 +322,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
         }
     }
 
-    private fun drawWaveformBlocks(
-        canvas: Canvas,
-        track: ProjectTrack,
-        startX: Float,
-        centerY: Float,
-        halfH: Float,
-        viewWidth: Int,
-        color: Int // <-- Новый параметр
-    ) {
+    private fun drawWaveformBlocks(canvas: Canvas, track: ProjectTrack, startX: Float, centerY: Float, halfH: Float, viewWidth: Int, color: Int) {
         val pcm = track.clip.pcm
         val totalFrames = pcm.size / 2
         if (totalFrames == 0) return
@@ -327,7 +337,6 @@ class MultitrackWaveformView @JvmOverloads constructor(
         }
         val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
 
-        // Используем переданный цвет
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
             style = Paint.Style.FILL
@@ -379,10 +388,4 @@ class MultitrackWaveformView @JvmOverloads constructor(
             }
         }
     }
-
-    fun setPlayheadFrame(frame: Int) {
-        playheadFrame = frame
-        invalidate()
-    }
-
 }
