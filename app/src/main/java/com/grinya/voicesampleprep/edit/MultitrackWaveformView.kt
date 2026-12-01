@@ -13,6 +13,7 @@ import com.grinya.voicesampleprep.model.ProjectManager
 import com.grinya.voicesampleprep.model.ProjectTrack
 import kotlin.math.max
 import kotlin.math.min
+import android.graphics.RectF
 
 class MultitrackWaveformView @JvmOverloads constructor(
     context: Context,
@@ -83,43 +84,43 @@ class MultitrackWaveformView @JvmOverloads constructor(
         setBackgroundColor(0xFF0E0E10.toInt())
 
         scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                if (project == null) return true
-                val oldFpp = viewFramesPerPixel
-                var newFpp = oldFpp / detector.scaleFactor
-                val minFpp = 1.0 / 8.0
-                val maxFpp = max(1, project?.totalFrames() ?: 1).toDouble()
-                if (newFpp < minFpp) newFpp = minFpp
-                if (newFpp > maxFpp) newFpp = maxFpp
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (project == null) return true
+                    val oldFpp = viewFramesPerPixel
+                    var newFpp = oldFpp / detector.scaleFactor
+                    val minFpp = 1.0 / 8.0
+                    val maxFpp = max(1, project?.totalFrames() ?: 1).toDouble()
+                    if (newFpp < minFpp) newFpp = minFpp
+                    if (newFpp > maxFpp) newFpp = maxFpp
 
-                val fx = detector.focusX - paddingPx
-                val focusFrame = viewStartFrame + fx * oldFpp
-                viewStartFrame = focusFrame - fx * newFpp
-                viewFramesPerPixel = newFpp
-                clampView()
-                invalidate()
-                return true
-            }
+                    val fx = detector.focusX - paddingPx
+                    val focusFrame = viewStartFrame + fx * oldFpp
+                    viewStartFrame = focusFrame - fx * newFpp
+                    viewFramesPerPixel = newFpp
+                    clampView()
+                    invalidate()
+                    return true
+                }
         })
 
         gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                zoomToFit()
-                return true
-            }
-            override fun onLongPress(e: MotionEvent) {
-                val track = findTrackAt(e.x, e.y) ?: return
-                activeTrack = track
-                invalidate()
-                if (isEditMode) {
-                    draggingTrack = track
-                    dragStartOffset = track.startOffsetFrames
-                    dragStartTouchX = e.x
-                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                } else {
-                    listener?.onTrackLongPressed(track)
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    zoomToFit()
+                    return true
                 }
-            }
+                override fun onLongPress(e: MotionEvent) {
+                    val track = findTrackAt(e.x, e.y) ?: return
+                    activeTrack = track
+                    invalidate()
+                    if (isEditMode) {
+                        draggingTrack = track
+                        dragStartOffset = track.startOffsetFrames
+                        dragStartTouchX = e.x
+                        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    } else {
+                        listener?.onTrackLongPressed(track)
+                    }
+                }
         })
     }
 
@@ -153,12 +154,19 @@ class MultitrackWaveformView @JvmOverloads constructor(
     private fun clampView() {
         val p = project ?: return
         val totalFrames = p.totalFrames()
-        if (totalFrames <= 0) { viewStartFrame = 0.0; return }
+        if (totalFrames <= 0) {
+            viewStartFrame = 0.0
+            return
+        }
         val visibleWidth = width - 2 * paddingPx
         if (visibleWidth <= 0) return
         val visibleFrames = visibleWidth * viewFramesPerPixel
-        val maxStart = max(0.0, totalFrames - visibleFrames)
-        if (viewStartFrame < 0) viewStartFrame = 0.0
+
+        // Люфт в половину экрана
+        val minStart = -visibleFrames / 2.0
+        val maxStart = max(0.0, totalFrames - visibleFrames) + visibleFrames / 2.0
+
+        if (viewStartFrame < minStart) viewStartFrame = minStart
         if (viewStartFrame > maxStart) viewStartFrame = maxStart
     }
 
@@ -208,6 +216,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 val dt = draggingTrack
                 if (dt != null) {
+                    // Перетаскивание трека — кэш НЕ трогаем
                     val dx = e.x - dragStartTouchX
                     val deltaFrames = (dx * viewFramesPerPixel).toInt()
                     dt.startOffsetFrames = (dragStartOffset + deltaFrames).coerceAtLeast(0)
@@ -272,7 +281,29 @@ class MultitrackWaveformView @JvmOverloads constructor(
             }
 
             drawWaveformBlocks(canvas, track, trackStartX, laneCenterY, halfH, w, waveColor)
-            canvas.drawText(track.displayName, paddingPx + 8f, laneTop + 20f * resources.displayMetrics.density, pTrackName)
+            // Рисуем текст в точке начала волны, но не левее paddingPx
+            // Текст с обводкой
+            val textX = max(trackStartX + 4f, paddingPx + 4f)
+            val textY = laneTop + 20f * resources.displayMetrics.density
+
+            // Обводка (черная, толстая)
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF000000.toInt()
+                textSize = 14f * resources.displayMetrics.density
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                style = Paint.Style.STROKE
+                strokeWidth = 3f * resources.displayMetrics.density
+            }
+            canvas.drawText(track.displayName, textX, textY, strokePaint)
+
+            // Заливка (цвет в зависимости от состояния)
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = waveColor
+                textSize = 14f * resources.displayMetrics.density
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                style = Paint.Style.FILL
+            }
+            canvas.drawText(track.displayName, textX, textY, fillPaint)
         }
 
         // Центральная линия
@@ -323,69 +354,70 @@ class MultitrackWaveformView @JvmOverloads constructor(
     }
 
     private fun drawWaveformBlocks(canvas: Canvas, track: ProjectTrack, startX: Float, centerY: Float, halfH: Float, viewWidth: Int, color: Int) {
-        val pcm = track.clip.pcm
-        val totalFrames = pcm.size / 2
-        if (totalFrames == 0) return
+    val pcm = track.clip.pcm
+    val totalFrames = pcm.size / 2
+    if (totalFrames == 0) return
 
-        val blockWidthPx = 6f
-        val blockGapPx = 2f
+    val blockWidthPx = 6f
+    val blockGapPx = 2f
 
-        var maxAmp = 0.001f
-        for (i in pcm.indices) {
-            val v = kotlin.math.abs(pcm[i])
-            if (v > maxAmp) maxAmp = v
-        }
-        val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
+    var maxAmp = 0.001f
+    for (i in pcm.indices) {
+        val v = kotlin.math.abs(pcm[i])
+        if (v > maxAmp) maxAmp = v
+    }
+    val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            style = Paint.Style.FILL
-        }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.FILL
+    }
 
-        val visibleWidth = viewWidth - 2 * paddingPx
-        if (visibleWidth <= 0) return
+    val visibleWidth = viewWidth - 2 * paddingPx
+    if (visibleWidth <= 0) return
 
-        val stepPx = blockWidthPx + blockGapPx
-        val numBlocks = (visibleWidth / stepPx).toInt()
-        val startCanvasX = paddingPx
+    val stepPx = blockWidthPx + blockGapPx
+    val numBlocks = (visibleWidth / stepPx).toInt()
+    val startCanvasX = paddingPx
 
-        for (i in 0 until numBlocks) {
-            val blockCanvasX = startCanvasX + i * stepPx
-            if (blockCanvasX < paddingPx || blockCanvasX > viewWidth - paddingPx) continue
+    for (i in 0 until numBlocks) {
+        val blockCanvasX = startCanvasX + i * stepPx
+        if (blockCanvasX < paddingPx || blockCanvasX > viewWidth - paddingPx) continue
 
-            val localX = blockCanvasX - startX
-            val frameStart = (localX * viewFramesPerPixel).toInt()
-            val frameEnd = min(((localX + blockWidthPx) * viewFramesPerPixel).toInt(), totalFrames)
+        val localX = blockCanvasX - startX
+        val frameStart = (localX * viewFramesPerPixel).toInt()
+        val frameEnd = min(((localX + blockWidthPx) * viewFramesPerPixel).toInt(), totalFrames)
 
-            if (frameStart < 0 || frameStart >= totalFrames) continue
+        if (frameStart < 0 || frameStart >= totalFrames) continue
 
-            var minVal = 0f
-            var maxVal = 0f
-            var found = false
+        var minVal = 0f
+        var maxVal = 0f
+        var found = false
 
-            for (f in frameStart until frameEnd) {
-                val l = pcm[f * 2]
-                val r = pcm[f * 2 + 1]
-                val mix = (l + r) * 0.5f
-                if (!found) {
-                    minVal = mix
-                    maxVal = mix
-                    found = true
-                } else {
-                    if (mix < minVal) minVal = mix
-                    if (mix > maxVal) maxVal = mix
-                }
+        for (f in frameStart until frameEnd) {
+            val l = pcm[f * 2]
+            val r = pcm[f * 2 + 1]
+            val mix = (l + r) * 0.5f
+            if (!found) {
+                minVal = mix
+                maxVal = mix
+                found = true
+            } else {
+                if (mix < minVal) minVal = mix
+                if (mix > maxVal) maxVal = mix
             }
+        }
 
-            if (found) {
-                val maxAmpInBlock = max(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
-                val amp = (maxAmpInBlock * gain).coerceIn(0f, 1f)
+        if (found) {
+            val maxAmpInBlock = max(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
+            val amp = (maxAmpInBlock * gain).coerceIn(0f, 1f)
 
-                val topY = centerY - (amp * halfH)
-                val botY = centerY + (amp * halfH)
+            val topY = centerY - (amp * halfH)
+            val botY = centerY + (amp * halfH)
 
-                canvas.drawRect(blockCanvasX, topY, blockCanvasX + blockWidthPx, botY, paint)
-            }
+            canvas.drawRect(blockCanvasX, topY, blockCanvasX + blockWidthPx, botY, paint)
         }
     }
+}
+
 }

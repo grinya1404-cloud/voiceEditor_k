@@ -10,14 +10,15 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Верхняя панель (как в редакторе) -->
+    <!-- Плавающая верхняя панель -->
     <LinearLayout
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="16dp"
         android:orientation="horizontal"
         android:background="#AA1A1A1E"
-        android:padding="8dp"
+        android:padding="4dp"
         android:gravity="center_vertical">
 
         <ImageButton
@@ -43,20 +44,6 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_menu_rotate"
             android:tint="@color/onSurface" />
-
-        <!-- ЗАМОК -->
-        <ImageButton
-            android:id="@+id/btnLock"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:src="@android:drawable/ic_lock_idle_lock"
-            android:tint="#808080" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
 
         <ImageButton
             android:id="@+id/btnInfo"
@@ -91,6 +78,14 @@
         android:layout_marginTop="64dp"
         android:layout_marginEnd="16dp"
         android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/btnLock"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_lock_idle_lock"
+            android:tint="#808080" />
 
         <Button
             android:id="@+id/btnL"

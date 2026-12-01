@@ -101,7 +101,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             isEditMode = !isEditMode
             wave?.setEditMode(isEditMode)
             findViewById<ImageButton>(R.id.btnLock).setColorFilter(
-                if (isEditMode) 0xFF9C27B0.toInt() else 0xFF808080.toInt()
+                if (isEditMode) 0xFFFFB300.toInt() else 0xFF808080.toInt()
             )
             Toast.makeText(this, if (isEditMode) "Режим редактирования" else "Режим просмотра", Toast.LENGTH_SHORT).show()
         }
@@ -150,7 +150,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             project?.let { Toast.makeText(this, "Треков: ${it.tracks.size}", Toast.LENGTH_SHORT).show() }
         }
 
-        updateSoloButtonState()
+        updateTrackButtons()
     }
     private fun saveProject() {
         val p = project ?: return
@@ -184,7 +184,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         track.isMuted = !track.isMuted
         isChanged = true
         refreshPlayer()
-        updateSoloButtonState()
+        updateTrackButtons()
     }
 
     private fun toggleSolo() {
@@ -197,7 +197,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         track.isSolo = newSolo
         isChanged = true
         refreshPlayer()
-        updateSoloButtonState()
+        updateTrackButtons()
     }
 
     private fun updateSoloButtonState() {
@@ -224,7 +224,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
             if (track.isMuted) 0xFF555555.toInt() else 0xAAFFB300.toInt()
         )
-        updateSoloButtonState()
+        updateTrackButtons()
     }
 
     override fun onTrackLongPressed(track: ProjectTrack) {
@@ -541,5 +541,21 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             }
         }.start()
     }
+
+private fun updateTrackButtons() {
+    val track = activeTrack ?: return
+    val btnL = findViewById<Button>(R.id.btnL)
+    val btnR = findViewById<Button>(R.id.btnR)
+
+    // Mute (L): серый если заглушен, янтарный если включен
+    btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
+        if (track.isMuted) 0xFF555555.toInt() else 0xAAFFB300.toInt()
+    )
+
+    // Solo (R): красный если Solo, янтарный если нет
+    btnR.backgroundTintList = android.content.res.ColorStateList.valueOf(
+        if (track.isSolo) 0xFFFF3B30.toInt() else 0xAAFFB300.toInt()
+    )
+}
 
 }
