@@ -2,6 +2,7 @@ package com.grinya.voicesampleprep.model
 
 import java.io.File
 import java.util.UUID
+import com.grinya.voicesampleprep.audio.WavReader
 
 class AudioProject(
     @JvmField var name: String,
@@ -28,4 +29,69 @@ class AudioProject(
         if (clip == null) return null
         return tracks.firstOrNull { it.clip === clip }
     }
+
+    /** Пересчитывает laneIndex так, чтобы они шли подряд (0, 1, 2...), без дырок. */
+    fun normalizeLanes() {
+        if (tracks.isEmpty()) return
+
+        // Собираем уникальные laneIndex, сортируем их
+        val uniqueLanes = tracks.map { it.laneIndex }.distinct().sorted()
+
+        // Создаем маппинг: старый индекс -> новый (0, 1, 2...)
+        val laneMap = uniqueLanes.mapIndexed { index, oldLane -> oldLane to index }.toMap()
+
+        // Применяем
+        for (track in tracks) {
+            track.laneIndex = laneMap[track.laneIndex] ?: 0
+        }
+    }
+    data class TrackSnapshot(
+        val clipName: String,
+        val startOffsetFrames: Int,
+        val laneIndex: Int,
+        val isMuted: Boolean,
+        val isSolo: Boolean
+    )
+
+    fun createSnapshot(): List<TrackSnapshot> {
+        return tracks.map {
+            TrackSnapshot(
+                clipName = it.clip.name,
+                startOffsetFrames = it.startOffsetFrames,
+                laneIndex = it.laneIndex,
+                isMuted = it.isMuted,
+                isSolo = it.isSolo
+            )
+        }
+    }
+
+    fun restoreSnapshot(snapshot: List<TrackSnapshot>, projectDir: java.io.File) {
+        // 1. Восстанавливаем поля существующих треков
+        for (snap in snapshot) {
+            val track = tracks.firstOrNull { it.clip.name == snap.clipName }
+            if (track != null) {
+                track.startOffsetFrames = snap.startOffsetFrames
+                track.laneIndex = snap.laneIndex
+                track.isMuted = snap.isMuted
+                track.isSolo = snap.isSolo
+            } else {
+                // 2. Если трека нет — добавляем обратно
+                val file = java.io.File(projectDir, snap.clipName)
+                if (file.exists()) {
+                    try {
+                        val r = com.grinya.voicesampleprep.audio.WavReader.read(file)
+                        val clip = AudioClip(snap.clipName, r.pcm, r.sampleRate)
+                        clip.dir = file
+                        val newTrack = ProjectTrack(clip, snap.startOffsetFrames, snap.laneIndex, 0xFFFFB300.toInt())
+                        newTrack.isMuted = snap.isMuted
+                        newTrack.isSolo = snap.isSolo
+                        tracks.add(newTrack)
+                    } catch (e: Exception) {
+                        // игнорируем
+                    }
+                }
+            }
+        }
+    }
+
 }

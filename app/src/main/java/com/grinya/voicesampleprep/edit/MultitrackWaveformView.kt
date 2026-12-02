@@ -68,7 +68,12 @@ class MultitrackWaveformView @JvmOverloads constructor(
         color = 0x55FFFFFF.toInt()
         strokeWidth = 1f * resources.displayMetrics.density
         style = Paint.Style.STROKE
+        // Пунктир
+        pathEffect = android.graphics.DashPathEffect(
+            floatArrayOf(10f, 10f), 0f
+        )
     }
+
     private val pPlayhead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFF3B30.toInt()
         strokeWidth = 2f * resources.displayMetrics.density
@@ -274,16 +279,17 @@ class MultitrackWaveformView @JvmOverloads constructor(
             }
 
             val trackStartX = paddingPx + ((track.startOffsetFrames - viewStartFrame) / viewFramesPerPixel).toFloat()
+            // Цвет волны: Solo (красный) важнее Mute (серый), обычный — оранжевый
             val waveColor = when {
-                track.isMuted -> 0xFF555555.toInt()
-                track.isSolo -> 0xFFFF3B30.toInt()
-                else -> 0xFFFFB300.toInt()
+                track.isSolo -> 0xFFFF3B30.toInt() // Красный (соло)
+                track.isMuted -> 0xFF555555.toInt() // Серый (заглушен)
+                else -> 0xFFFFB300.toInt()          // Оранжевый (обычный)
             }
 
             drawWaveformBlocks(canvas, track, trackStartX, laneCenterY, halfH, w, waveColor)
             // Рисуем текст в точке начала волны, но не левее paddingPx
-            // Текст с обводкой
-            val textX = max(trackStartX + 4f, paddingPx + 4f)
+            // Текст с обводкой (привязан к началу волны)
+            val textX = trackStartX + 4f
             val textY = laneTop + 20f * resources.displayMetrics.density
 
             // Обводка (черная, толстая)
@@ -322,18 +328,40 @@ class MultitrackWaveformView @JvmOverloads constructor(
     private fun drawRuler(canvas: Canvas, w: Int, p: AudioProject) {
         val sr = p.sampleRate
         if (sr <= 0) return
-        val stepSec = 1.0
-        val stepFrames = stepSec * sr
-        val total = p.totalFrames()
-        var f = 0.0
-        while (f <= total) {
-            val x = paddingPx + ((f - viewStartFrame) / viewFramesPerPixel).toFloat()
+
+        // Определяем шаг в зависимости от масштаба
+        val visibleSec = w * viewFramesPerPixel / sr
+        val steps = doubleArrayOf(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0)
+        var step = steps.last()
+        for (s in steps) {
+            if (visibleSec / s < 12) { // Не более 12 меток на экране
+                step = s
+                break
+            }
+        }
+
+        val startSec = viewStartFrame / sr
+        val firstMark = kotlin.math.ceil(startSec / step) * step
+        val endSec = (viewStartFrame + w * viewFramesPerPixel) / sr
+
+        var t = firstMark
+        while (t <= endSec) {
+            val x = paddingPx + ((t * sr - viewStartFrame) / viewFramesPerPixel).toFloat()
             if (x >= paddingPx && x <= w - paddingPx) {
                 canvas.drawLine(x, (rulerHeightPx - 6).toFloat(), x, rulerHeightPx.toFloat(), pGrid)
-                val label = "${f.toInt() / sr}с"
+
+                // Формат подписи
+                val label = if (step < 1.0) {
+                    // Миллисекунды
+                    String.format(java.util.Locale.US, "%.0fms", t * 1000)
+                } else {
+                    // Секунды
+                    val sec = t.toInt()
+                    "${sec / 60}:${String.format(java.util.Locale.US, "%02d", sec % 60)}"
+                }
                 canvas.drawText(label, x + 2, (rulerHeightPx - 8).toFloat(), pRulerText)
             }
-            f += stepFrames
+            t += step
         }
     }
 
@@ -354,70 +382,75 @@ class MultitrackWaveformView @JvmOverloads constructor(
     }
 
     private fun drawWaveformBlocks(canvas: Canvas, track: ProjectTrack, startX: Float, centerY: Float, halfH: Float, viewWidth: Int, color: Int) {
-    val pcm = track.clip.pcm
-    val totalFrames = pcm.size / 2
-    if (totalFrames == 0) return
+        val pcm = track.clip.pcm
+        val totalFrames = pcm.size / 2
+        if (totalFrames == 0) return
 
-    val blockWidthPx = 6f
-    val blockGapPx = 2f
+        val blockWidthPx = 6f
+        val blockGapPx = 2f
 
-    var maxAmp = 0.001f
-    for (i in pcm.indices) {
-        val v = kotlin.math.abs(pcm[i])
-        if (v > maxAmp) maxAmp = v
-    }
-    val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
+        var maxAmp = 0.001f
+        for (i in pcm.indices) {
+            val v = kotlin.math.abs(pcm[i])
+            if (v > maxAmp) maxAmp = v
+        }
+        val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
 
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color
-        style = Paint.Style.FILL
-    }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
 
-    val visibleWidth = viewWidth - 2 * paddingPx
-    if (visibleWidth <= 0) return
+        val visibleWidth = viewWidth - 2 * paddingPx
+        if (visibleWidth <= 0) return
 
-    val stepPx = blockWidthPx + blockGapPx
-    val numBlocks = (visibleWidth / stepPx).toInt()
-    val startCanvasX = paddingPx
+        val stepPx = blockWidthPx + blockGapPx
+        val numBlocks = (visibleWidth / stepPx).toInt()
+        val startCanvasX = paddingPx
 
-    for (i in 0 until numBlocks) {
-        val blockCanvasX = startCanvasX + i * stepPx
-        if (blockCanvasX < paddingPx || blockCanvasX > viewWidth - paddingPx) continue
+        for (i in 0 until numBlocks) {
+            val blockCanvasX = startCanvasX + i * stepPx
+            if (blockCanvasX < paddingPx || blockCanvasX > viewWidth - paddingPx) continue
 
-        val localX = blockCanvasX - startX
-        val frameStart = (localX * viewFramesPerPixel).toInt()
-        val frameEnd = min(((localX + blockWidthPx) * viewFramesPerPixel).toInt(), totalFrames)
+            val localX = blockCanvasX - startX
+            val frameStart = (localX * viewFramesPerPixel).toInt()
+            val frameEnd = min(((localX + blockWidthPx) * viewFramesPerPixel).toInt(), totalFrames)
 
-        if (frameStart < 0 || frameStart >= totalFrames) continue
+            if (frameStart < 0 || frameStart >= totalFrames) continue
 
-        var minVal = 0f
-        var maxVal = 0f
-        var found = false
+            var minVal = 0f
+            var maxVal = 0f
+            var found = false
 
-        for (f in frameStart until frameEnd) {
-            val l = pcm[f * 2]
-            val r = pcm[f * 2 + 1]
-            val mix = (l + r) * 0.5f
-            if (!found) {
-                minVal = mix
-                maxVal = mix
-                found = true
-            } else {
-                if (mix < minVal) minVal = mix
-                if (mix > maxVal) maxVal = mix
+            for (f in frameStart until frameEnd) {
+                val l = pcm[f * 2]
+                val r = pcm[f * 2 + 1]
+                val mix = (l + r) * 0.5f
+                if (!found) {
+                    minVal = mix
+                    maxVal = mix
+                    found = true
+                } else {
+                    if (mix < minVal) minVal = mix
+                    if (mix > maxVal) maxVal = mix
+                }
+            }
+
+            if (found) {
+                val maxAmpInBlock = max(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
+                val amp = (maxAmpInBlock * gain).coerceIn(0f, 1f)
+
+                val topY = centerY - (amp * halfH)
+                val botY = centerY + (amp * halfH)
+
+                canvas.drawRect(blockCanvasX, topY, blockCanvasX + blockWidthPx, botY, paint)
             }
         }
-
-        if (found) {
-            val maxAmpInBlock = max(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
-            val amp = (maxAmpInBlock * gain).coerceIn(0f, 1f)
-
-            val topY = centerY - (amp * halfH)
-            val botY = centerY + (amp * halfH)
-
-            canvas.drawRect(blockCanvasX, topY, blockCanvasX + blockWidthPx, botY, paint)
-        }
     }
-}
+    fun refreshProject(p: AudioProject?) {
+        project = p
+        // trackRects.clear() // <-- Очищаем кэш прямоугольников
+        invalidate()       // <-- Принудительная перерисовка
+    }
 
 }

@@ -22,10 +22,9 @@ class MultitrackPlayer {
         val hasSolo = project.tracks.any { it.isSolo }
 
         for (track in project.tracks) {
-            // Если включен Solo у кого-то, играем только Solo треки
-            // Если Solo ни у кого нет, играем все, кроме Muted
-            if (hasSolo && !track.isSolo) continue
-            if (track.isMuted && !track.isSolo) continue
+            // Solo важнее Mute
+            if (hasSolo && !track.isSolo) continue // Если есть Solo, играем только Solo
+            if (track.isMuted && !track.isSolo) continue // Если Mute и не Solo, пропускаем
 
             val pcm = track.clip.pcm
             val start = track.startOffsetFrames

@@ -6,19 +6,16 @@ import java.io.IOException
 
 object ProjectManager {
 
-    /** Загрузить проект из папки. Все WAV-файлы становятся треками. */
-    @Throws(IOException::class)
     fun loadProject(dir: File, name: String = dir.name): AudioProject {
         val project = AudioProject(name, dir)
         val files = dir.listFiles { f -> f.isFile && f.name.lowercase().endsWith(".wav") } ?: return project
         files.sortBy { it.name }
 
-        // Пытаемся прочитать сохранённые смещения
-        val savedOffsets = readOffsetsFromJson(File(dir, "project.json"))
+        // Читаем сохранённые состояния
+        val savedStates = readProjectState(File(dir, "project.json"))
 
         val laneMap = mutableMapOf<String, Int>()
         var maxLane = -1
-        val laneOffsets = mutableMapOf<Int, Int>()
 
         for (f in files) {
             val r = WavReader.read(f)
@@ -28,38 +25,30 @@ object ProjectManager {
             val baseName = f.nameWithoutExtension
             val prefix = baseName.substringBeforeLast('_', baseName)
 
-            val lane = laneMap.getOrPut(prefix) {
-                maxLane++
-                maxLane
+            // Если есть сохранённый lane, берем его, иначе определяем по префиксу
+            val savedState = savedStates[f.name]
+            val lane = savedState?.lane ?: run {
+                laneMap.getOrPut(prefix) {
+                    maxLane++
+                    maxLane
+                }
+            }
+            if (lane > maxLane) maxLane = lane
+
+            val offset = savedState?.offset ?: 0
+            val track = ProjectTrack(clip, offset, lane, colorForLane(lane))
+
+            if (savedState != null) {
+                track.isMuted = savedState.isMuted
+                track.isSolo = savedState.isSolo
             }
 
-            // Если есть сохранённое смещение — берем его, иначе 0
-            val offset = savedOffsets[f.name] ?: 0
-
-            val track = ProjectTrack(clip, offset, lane, colorForLane(lane))
             project.tracks.add(track)
         }
 
         project.sampleRate = project.tracks.firstOrNull()?.clip?.sampleRate ?: 48000
+        project.normalizeLanes() // <-- Пересчитываем дорожки
         return project
-    }
-
-    private fun readOffsetsFromJson(jsonFile: File): Map<String, Int> {
-        val map = mutableMapOf<String, Int>()
-        if (!jsonFile.exists()) return map
-        try {
-            val text = jsonFile.readText()
-            // Очень простой парсер: ищем "fileName": "...", "startOffsetFrames": N
-            val regex = "\"fileName\":\\s*\"([^\"]+)\".*?\"startOffsetFrames\":\\s*(\\d+)".toRegex()
-            regex.findAll(text).forEach { match ->
-                val fileName = match.groupValues[1]
-                val offset = match.groupValues[2].toIntOrNull() ?: 0
-                map[fileName] = offset
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("PROJECT", "Ошибка чтения JSON", e)
-        }
-        return map
     }
 
     private fun colorForLane(lane: Int): Int {
@@ -157,5 +146,31 @@ object ProjectManager {
             android.util.Log.e("PROJECT", "Ошибка сохранения", e)
         }
     }
+    private fun readProjectState(jsonFile: File): Map<String, TrackState> {
+        val map = mutableMapOf<String, TrackState>()
+        if (!jsonFile.exists()) return map
+        try {
+            val text = jsonFile.readText()
+            // Простой парсер: ищем блоки {...} внутри "tracks": [...]
+            val trackRegex = "\\{([^}]+)\\}".toRegex()
+            trackRegex.findAll(text).forEach { match ->
+                val block = match.groupValues[1]
+                val fileName = Regex("\"fileName\":\\s*\"([^\"]+)\"").find(block)?.groupValues?.get(1)
+                val offset = Regex("\"startOffsetFrames\":\\s*(\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val lane = Regex("\"laneIndex\":\\s*(\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val isMuted = Regex("\"isMuted\":\\s*(true|false)").find(block)?.groupValues?.get(1)?.toBoolean() ?: false
+                val isSolo = Regex("\"isSolo\":\\s*(true|false)").find(block)?.groupValues?.get(1)?.toBoolean() ?: false
+
+                if (fileName != null) {
+                    map[fileName] = TrackState(offset, lane, isMuted, isSolo)
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("PROJECT", "Ошибка чтения JSON", e)
+        }
+        return map
+    }
+
+    data class TrackState(val offset: Int, val lane: Int, val isMuted: Boolean, val isSolo: Boolean)
 
 }

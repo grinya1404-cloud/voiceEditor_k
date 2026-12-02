@@ -21,6 +21,8 @@ import com.grinya.voicesampleprep.model.Bank
 import com.grinya.voicesampleprep.model.BankManager
 import java.util.Locale
 import com.grinya.voicesampleprep.util.TimeFormat
+import java.io.File
+import com.grinya.voicesampleprep.audio.WavWriter
 
 class RecordActivity : AppCompatActivity(), Recorder.Listener {
 
@@ -35,6 +37,8 @@ class RecordActivity : AppCompatActivity(), Recorder.Listener {
     private lateinit var btnDone: Button
     private lateinit var txtTime: TextView
     private lateinit var levelBar: ProgressBar
+
+    private var recordDir: File? = null
 
     private var recordedPcm: FloatArray? = null
     private var recStartTime: Long = 0
@@ -64,10 +68,15 @@ class RecordActivity : AppCompatActivity(), Recorder.Listener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_record)
 
-        if (currentBank == null) {
+        // Читаем путь к папке проекта (если запущено из MultitrackActivity)
+        val dirPath = intent.getStringExtra("recordDir")
+        if (dirPath != null) {
+            recordDir = File(dirPath)
+        } else if (currentBank == null) {
             finish()
             return
         }
+
         bankManager = BankManager(this)
 
         btnRec = findViewById(R.id.btnRec)
@@ -80,6 +89,14 @@ class RecordActivity : AppCompatActivity(), Recorder.Listener {
         cbNS.setOnCheckedChangeListener { _, checked ->
             recorder?.setNoiseSuppressionEnabled(checked)
         }
+
+        // val dirPath = intent.getStringExtra("recordDir")
+        // if (dirPath != null) {
+        //     recordDir = File(dirPath)
+        // } else if (currentBank == null) {
+        //     finish()
+        //     return
+        // }
 
         recorder = Recorder()
         recorder?.setListener(this)
@@ -123,18 +140,47 @@ class RecordActivity : AppCompatActivity(), Recorder.Listener {
             finish()
             return
         }
+
         try {
-            val clip = AudioClip("rec", pcm, 48000)
-            val saved = bankManager.saveClipToBank(currentBank!!, clip, "rec")
+            val clip = AudioClip("rec_${System.currentTimeMillis()}.wav", pcm, 48000)
+            val savedFile: File?
 
-            val meta = AudioMeta()
-            meta.sampleRate = 48000
-            meta.channels = 2
-            meta.bits = 16
-            meta.format = "wav"
-            AudioMeta.save(saved, meta)
+            if (recordDir != null) {
+                // Сохраняем в проект
+                var out = File(recordDir, clip.name)
+                var counter = 1
+                while (out.exists()) {
+                    out = File(recordDir, "rec_${System.currentTimeMillis()}_$counter.wav")
+                    counter++
+                }
+                WavWriter.write(out, clip.pcm, clip.sampleRate, clip.sampleRate, 16, false, false, false, false, false)
 
-            Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
+                // Метаданные
+                val meta = AudioMeta()
+                meta.sampleRate = 48000
+                meta.channels = 2
+                meta.bits = 16
+                meta.format = "wav"
+                AudioMeta.save(out, meta)
+
+                savedFile = out
+            } else {
+                // Сохраняем в банк (как раньше)
+                savedFile = bankManager.saveClipToBank(currentBank!!, clip, "rec")
+                if (savedFile != null) {
+                    val meta = AudioMeta()
+                    meta.sampleRate = 48000
+                    meta.channels = 2
+                    meta.bits = 16
+                    meta.format = "wav"
+                    AudioMeta.save(savedFile, meta)
+                }
+            }
+
+            if (savedFile != null) {
+                setResult(RESULT_OK)
+                Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
+            }
             finish()
         } catch (e: Exception) {
             Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()

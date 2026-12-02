@@ -1,9 +1,9 @@
 package com.grinya.voicesampleprep
 
-import android.view.View
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.Toast
@@ -11,18 +11,19 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.grinya.voicesampleprep.ExportActivity
+import com.grinya.voicesampleprep.ExportToBankActivity
 import com.grinya.voicesampleprep.audio.AudioPlayer
 import com.grinya.voicesampleprep.audio.MultitrackPlayer
 import com.grinya.voicesampleprep.edit.EditActivityHolder
 import com.grinya.voicesampleprep.edit.MultitrackWaveformView
 import com.grinya.voicesampleprep.model.AudioProject
+import com.grinya.voicesampleprep.model.BankManager
 import com.grinya.voicesampleprep.model.ProjectManager
 import com.grinya.voicesampleprep.model.ProjectTrack
 import com.grinya.voicesampleprep.util.AudioInfoDialog
 import java.io.File
-import com.grinya.voicesampleprep.model.BankManager
-import com.grinya.voicesampleprep.ExportActivity
-import com.grinya.voicesampleprep.ExportToBankActivity
+import java.io.FileOutputStream
 
 class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener {
 
@@ -34,11 +35,41 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     private var isChanged = false
     private var isEditMode = false
 
+    private val undoStack = java.util.ArrayDeque<List<AudioProject.TrackSnapshot>>()
+    private val redoStack = java.util.ArrayDeque<List<AudioProject.TrackSnapshot>>()
+
     private val importLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK) {
             result.data?.data?.let { uri -> importTrackToProject(uri) }
+        }
+    }
+    private val recordLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            // Находим новый файл (самый свежий) в папке проекта
+            val p = project ?: return@registerForActivityResult
+            val projectDir = p.dir ?: return@registerForActivityResult
+
+            val newestFile = projectDir.listFiles()
+            ?.filter { it.extension == "wav" }
+            ?.maxByOrNull { it.lastModified() }
+
+            if (newestFile != null && p.tracks.none { it.clip.name == newestFile.name }) {
+                // Добавляем с нужным laneIndex
+                val targetLane = activeTrack?.laneIndex ?: 0
+                val r = com.grinya.voicesampleprep.audio.WavReader.read(newestFile)
+                val newClip = com.grinya.voicesampleprep.model.AudioClip(newestFile.name, r.pcm, r.sampleRate)
+                newClip.dir = newestFile
+                val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
+                p.tracks.add(newTrack)
+                com.grinya.voicesampleprep.model.ProjectManager.saveProject(p)
+            }
+
+            reloadProject()
+            Toast.makeText(this, "Трек записан", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -141,11 +172,23 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             mtPlayer?.stop()
             wave?.setPlayheadFrame(0)
         }
-        findViewById<View>(R.id.btnAddTrack).setOnClickListener { pickTrackToAdd() }
+        findViewById<View>(R.id.btnAddTrack).setOnClickListener {
+            AlertDialog.Builder(this)
+            .setTitle("Добавить трек")
+            .setItems(arrayOf("Импорт из файла", "Запись с микрофона", "Импорт из банка")) { _, which ->
+                when (which) {
+                    0 -> pickTrackToAdd()
+                    1 -> openRecordActivity()
+                    2 -> pickBankToImportFrom()
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+        }
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { confirmExit() }
         findViewById<ImageButton>(R.id.btnSave).setOnClickListener { saveProject() }
-        findViewById<ImageButton>(R.id.btnUndo).setOnClickListener { Toast.makeText(this, "Undo", Toast.LENGTH_SHORT).show() }
-        findViewById<ImageButton>(R.id.btnRedo).setOnClickListener { Toast.makeText(this, "Redo", Toast.LENGTH_SHORT).show() }
+        findViewById<ImageButton>(R.id.btnUndo).setOnClickListener { undo() }
+        findViewById<ImageButton>(R.id.btnRedo).setOnClickListener { redo() }
         findViewById<ImageButton>(R.id.btnInfo).setOnClickListener {
             project?.let { Toast.makeText(this, "Треков: ${it.tracks.size}", Toast.LENGTH_SHORT).show() }
         }
@@ -177,10 +220,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     private fun toggleMute() {
-        val track = activeTrack ?: run {
-            Toast.makeText(this, "Сначала выберите трек", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val track = activeTrack ?: return
+        pushUndo()
         track.isMuted = !track.isMuted
         isChanged = true
         refreshPlayer()
@@ -188,10 +229,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     private fun toggleSolo() {
-        val track = activeTrack ?: run {
-            Toast.makeText(this, "Сначала выберите трек", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val track = activeTrack ?: return
+        pushUndo()
         val newSolo = !track.isSolo
         project?.tracks?.forEach { it.isSolo = false }
         track.isSolo = newSolo
@@ -233,18 +272,24 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     private fun showTrackActions(track: ProjectTrack) {
-        val items = arrayOf(
+        val p = project ?: return
+        val maxLane = p.tracks.maxOf { it.laneIndex }
+
+        val items = mutableListOf(
             "Редактировать",
             "Инфо",
+            "Перенести на дорожку...",
             "Удалить из проекта"
         )
+
         AlertDialog.Builder(this)
         .setTitle(track.displayName)
-        .setItems(items) { _, which ->
+        .setItems(items.toTypedArray()) { _, which ->
             when (which) {
                 0 -> openEditor(track)
                 1 -> AudioInfoDialog.show(this, track.clip, -1, -1)
-                2 -> deleteTrack(track)
+                2 -> showMoveTrackDialog(track)
+                3 -> deleteTrack(track)
             }
         }.show()
     }
@@ -259,15 +304,17 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         .setTitle("Удалить трек?")
         .setMessage(track.displayName)
         .setPositiveButton("Удалить") { _, _ ->
-            val file = track.clip.dir
-            if (file != null && file.exists()) {
-                file.delete()
-                val meta = File(file.absolutePath + ".meta")
-                if (meta.exists()) meta.delete()
-            }
+            pushUndo() // <-- Сохраняем снапшот ДО удаления
+
+            // Убираем трек из списка (файл не трогаем, чтобы Undo работал)
             project?.tracks?.remove(track)
             isChanged = true
-            reloadProject()
+
+            // Сохраняем проект (без удаленного трека)
+            project?.let { ProjectManager.saveProject(it) }
+
+            // Обновляем вид
+            refreshView()
         }.setNegativeButton("Отмена", null).show()
     }
 
@@ -302,7 +349,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             try {
                 val tmp = File(cacheDir, "track_import_tmp")
                 contentResolver.openInputStream(uri)?.use { input ->
-                    java.io.FileOutputStream(tmp).use { output ->
+                    FileOutputStream(tmp).use { output ->
                         val buf = ByteArray(8192)
                         while (true) {
                             val n = input.read(buf)
@@ -324,6 +371,17 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 com.grinya.voicesampleprep.audio.WavWriter.write(out, r.pcm, r.sampleRate, r.sampleRate, 16, false, false, false, false, false)
 
                 runOnUiThread {
+                    // 1. Добавляем трек в текущий project с нужным laneIndex
+                    val targetLane = activeTrack?.laneIndex ?: 0
+                    val newClip = com.grinya.voicesampleprep.model.AudioClip(out.name, r.pcm, r.sampleRate)
+                    newClip.dir = out
+                    val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
+                    p.tracks.add(newTrack)
+
+                    // 2. Сохраняем проект
+                    com.grinya.voicesampleprep.model.ProjectManager.saveProject(p)
+
+                    // 3. Перезагружаем и обновляем UI
                     isChanged = true
                     reloadProject()
                     Toast.makeText(this, "Трек добавлен", Toast.LENGTH_SHORT).show()
@@ -342,6 +400,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     override fun onTrackMoved() {
+        pushUndo()
         isChanged = true
     }
 
@@ -542,20 +601,211 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         }.start()
     }
 
-private fun updateTrackButtons() {
-    val track = activeTrack ?: return
-    val btnL = findViewById<Button>(R.id.btnL)
-    val btnR = findViewById<Button>(R.id.btnR)
+    private fun updateTrackButtons() {
+        val track = activeTrack ?: return
+        val btnL = findViewById<Button>(R.id.btnL)
+        val btnR = findViewById<Button>(R.id.btnR)
 
-    // Mute (L): серый если заглушен, янтарный если включен
-    btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
-        if (track.isMuted) 0xFF555555.toInt() else 0xAAFFB300.toInt()
-    )
+        // Mute (L): серый если заглушен, янтарный если включен
+        btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            if (track.isMuted) 0xFF555555.toInt() else 0xAAFFB300.toInt()
+        )
 
-    // Solo (R): красный если Solo, янтарный если нет
-    btnR.backgroundTintList = android.content.res.ColorStateList.valueOf(
-        if (track.isSolo) 0xFFFF3B30.toInt() else 0xAAFFB300.toInt()
-    )
-}
+        // Solo (R): красный если ХОТЬ ОДИН трек в Solo, янтарный если нет
+        val hasAnySolo = project?.tracks?.any { it.isSolo } == true
+        btnR.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            if (hasAnySolo) 0xFFFF3B30.toInt() else 0xAAFFB300.toInt()
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Перезагружаем проект, если мы вернулись из редактора
+        if (project != null) {
+            val dir = project?.dir ?: return
+            try {
+                val newProject = ProjectManager.loadProject(dir)
+                project = newProject
+                wave?.setProject(newProject)
+                project?.let { mtPlayer?.prepare(it) }
+                updateTrackButtons()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Ошибка обновления: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openRecordActivity() {
+        val p = project ?: return
+        val projectDir = p.dir ?: return
+
+        val intent = Intent(this, com.grinya.voicesampleprep.RecordActivity::class.java)
+        intent.putExtra("recordDir", projectDir.absolutePath)
+        recordLauncher.launch(intent)
+    }
+
+    private fun pickBankToImportFrom() {
+        val bm = com.grinya.voicesampleprep.model.BankManager(this)
+        val banks = bm.listBanks()
+
+        if (banks.isEmpty()) {
+            Toast.makeText(this, "Нет банков", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val names = banks.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+        .setTitle("Выберите банк")
+        .setItems(names) { _, which ->
+            val bank = banks[which]
+            pickClipFromBank(bank)
+        }
+        .setNegativeButton("Отмена", null)
+        .show()
+    }
+
+    private fun pickClipFromBank(bank: com.grinya.voicesampleprep.model.Bank) {
+        val bm = com.grinya.voicesampleprep.model.BankManager(this)
+        // Перезагружаем банк, чтобы получить актуальный список клипов
+        val updatedBank = bm.listBanks().firstOrNull { it.name == bank.name } ?: return
+
+        if (updatedBank.clips.isEmpty()) {
+            Toast.makeText(this, "Банк пуст", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val names = updatedBank.clips.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+        .setTitle("Выберите клип из ${bank.name}")
+        .setItems(names) { _, which ->
+            val clip = updatedBank.clips[which]
+            importClipToProject(clip)
+        }
+        .setNegativeButton("Отмена", null)
+        .show()
+    }
+
+    private fun importClipToProject(clip: com.grinya.voicesampleprep.model.AudioClip) {
+        val p = project ?: return
+        val projectDir = p.dir ?: return
+        val srcFile = clip.dir
+
+        if (srcFile == null || !srcFile.exists()) {
+            Toast.makeText(this, "Файл не найден", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        Toast.makeText(this, "Копирование...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                var out = File(projectDir, srcFile.name)
+                var counter = 1
+                while (out.exists()) {
+                    val nameOnly = srcFile.nameWithoutExtension
+                    out = File(projectDir, "${nameOnly}_$counter.wav")
+                    counter++
+                }
+                srcFile.copyTo(out, overwrite = true)
+
+                val srcMeta = File(srcFile.absolutePath + ".meta")
+                if (srcMeta.exists()) {
+                    val dstMeta = File(out.absolutePath + ".meta")
+                    srcMeta.copyTo(dstMeta, overwrite = true)
+                }
+
+                runOnUiThread {
+                    // 1. Добавляем трек в текущий project с нужным laneIndex
+                    val targetLane = activeTrack?.laneIndex ?: 0
+                    val r = com.grinya.voicesampleprep.audio.WavReader.read(out)
+                    val newClip = com.grinya.voicesampleprep.model.AudioClip(out.name, r.pcm, r.sampleRate)
+                    newClip.dir = out
+                    val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
+                    p.tracks.add(newTrack)
+
+                    // 2. Сохраняем проект, чтобы laneIndex запомнился
+                    com.grinya.voicesampleprep.model.ProjectManager.saveProject(p)
+
+                    // 3. Перезагружаем и обновляем UI
+                    isChanged = true
+                    reloadProject()
+                    Toast.makeText(this, "Трек добавлен: ${out.name}", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showMoveTrackDialog(track: ProjectTrack) {
+        val p = project ?: return
+        val maxLane = p.tracks.maxOf { it.laneIndex }
+
+        // Список существующих дорожек (0..maxLane)
+        val lanes = (0..maxLane).map { "Дорожка ${it + 1}" }.toMutableList()
+        // Добавляем опцию "Новая дорожка"
+        val newLaneIndex = maxLane + 1
+        lanes.add("+ Новая дорожка")
+
+        AlertDialog.Builder(this)
+        .setTitle("Перенести на дорожку")
+        .setItems(lanes.toTypedArray()) { _, which ->
+            pushUndo()
+            if (which == newLaneIndex) {
+                // Новая дорожка
+                track.laneIndex = newLaneIndex
+            } else {
+                // Существующая дорожка
+                track.laneIndex = which
+            }
+            isChanged = true
+            ProjectManager.saveProject(p)
+            wave?.invalidate()
+            Toast.makeText(this, "Перенесено на дорожку ${track.laneIndex + 1}", Toast.LENGTH_SHORT).show()
+        }
+        .setNegativeButton("Отмена", null)
+        .show()
+    }
+
+    private fun pushUndo() {
+        val p = project ?: return
+        undoStack.push(p.createSnapshot())
+        redoStack.clear()
+        if (undoStack.size > 50) undoStack.removeLast()
+    }
+
+    private fun undo() {
+        val p = project ?: return
+        if (undoStack.isEmpty()) {
+            Toast.makeText(this, "Нечего отменять", Toast.LENGTH_SHORT).show()
+            return
+        }
+        redoStack.push(p.createSnapshot())
+        val snapshot = undoStack.pop()
+        p.restoreSnapshot(snapshot, p.dir!!)
+        refreshView()
+        isChanged = true
+    }
+
+    private fun redo() {
+        val p = project ?: return
+        if (redoStack.isEmpty()) {
+            Toast.makeText(this, "Нечего повторять", Toast.LENGTH_SHORT).show()
+            return
+        }
+        undoStack.push(p.createSnapshot())
+        val snapshot = redoStack.pop()
+        p.restoreSnapshot(snapshot, p.dir!!)
+        refreshView()
+        isChanged = true
+    }
+
+    private fun refreshView() {
+        wave?.refreshProject(project)
+        project?.let { mtPlayer?.prepare(it) }
+        updateTrackButtons()
+    }
 
 }
