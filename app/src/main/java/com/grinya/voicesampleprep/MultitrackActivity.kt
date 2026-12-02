@@ -304,17 +304,10 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         .setTitle("Удалить трек?")
         .setMessage(track.displayName)
         .setPositiveButton("Удалить") { _, _ ->
-            pushUndo() // <-- Сохраняем снапшот ДО удаления
-
-            // Убираем трек из списка (файл не трогаем, чтобы Undo работал)
+            pushUndo() // Снапшот ДО удаления
             project?.tracks?.remove(track)
             isChanged = true
-
-            // Сохраняем проект (без удаленного трека)
-            project?.let { ProjectManager.saveProject(it) }
-
-            // Обновляем вид
-            refreshView()
+            refreshView() // Перерисовываем (без сохранения на диск)
         }.setNegativeButton("Отмена", null).show()
     }
 
@@ -400,12 +393,12 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     override fun onTrackMoveStarted() {
-        pushUndo()
+        pushUndo() // Снапшот ДО сдвига
     }
 
     override fun onTrackMoved() {
-        project?.let { ProjectManager.saveProject(it) }
-        isChanged = false
+        // Просто помечаем, что были изменения. На диск не пишем.
+        isChanged = true
     }
 
     private val exportLauncher = registerForActivityResult(
@@ -624,18 +617,11 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
     override fun onResume() {
         super.onResume()
-        // Перезагружаем проект, если мы вернулись из редактора
+        // Перерисовываем текущий проект без перечитывания с диска
         if (project != null) {
-            val dir = project?.dir ?: return
-            try {
-                val newProject = ProjectManager.loadProject(dir)
-                project = newProject
-                wave?.setProject(newProject)
-                project?.let { mtPlayer?.prepare(it) }
-                updateTrackButtons()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Ошибка обновления: ${e.message}", Toast.LENGTH_LONG).show()
-            }
+            wave?.refreshProject(project)
+            project?.let { mtPlayer?.prepare(it) }
+            updateTrackButtons()
         }
     }
 
@@ -776,7 +762,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     private fun pushUndo() {
         val p = project ?: return
         undoStack.push(p.createSnapshot())
-        redoStack.clear()
+        redoStack.clear() // Очищаем Redo при НОВОМ действии
         if (undoStack.size > 50) undoStack.removeLast()
     }
 
@@ -786,12 +772,14 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             Toast.makeText(this, "Нечего отменять", Toast.LENGTH_SHORT).show()
             return
         }
+        // Текущее состояние кладем в Redo
         redoStack.push(p.createSnapshot())
+        // Берем предыдущее из Undo
         val snapshot = undoStack.pop()
         p.restoreSnapshot(snapshot, p.dir!!)
+
         refreshView()
         isChanged = true
-        ProjectManager.saveProject(p)
     }
 
     private fun redo() {
@@ -800,12 +788,14 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             Toast.makeText(this, "Нечего повторять", Toast.LENGTH_SHORT).show()
             return
         }
+        // Текущее состояние кладем в Undo
         undoStack.push(p.createSnapshot())
+        // Берем следующее из Redo
         val snapshot = redoStack.pop()
         p.restoreSnapshot(snapshot, p.dir!!)
+
         refreshView()
         isChanged = true
-        ProjectManager.saveProject(p)
     }
 
     private fun refreshView() {

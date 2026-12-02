@@ -119,6 +119,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     activeTrack = track
                     invalidate()
                     if (isEditMode) {
+                        listener?.onTrackMoveStarted() // <-- Снапшот ДО сдвига
                         draggingTrack = track
                         dragStartOffset = track.startOffsetFrames
                         dragStartTouchX = e.x
@@ -214,7 +215,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     activeTrack = track
                     invalidate()
                     listener?.onTrackSelected(track)
-                    if (isEditMode) listener?.onTrackMoveStarted()
+                    // onTrackMoveStarted() здесь НЕ вызываем — только при реальном старте драга (long press)
                 }
                 val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
                 listener?.onSeek(frame)

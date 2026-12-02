@@ -17,7 +17,7 @@
         android:layout_gravity="top|end"
         android:layout_marginTop="16dp"
         android:orientation="horizontal"
-        android:background="#AA1A1A1E"
+        android:background="#1A1A1A1E"
         android:padding="4dp"
         android:gravity="center_vertical">
 
