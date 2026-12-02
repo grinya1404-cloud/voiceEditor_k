@@ -399,9 +399,13 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         wave?.setPlayheadFrame(frame)
     }
 
-    override fun onTrackMoved() {
+    override fun onTrackMoveStarted() {
         pushUndo()
-        isChanged = true
+    }
+
+    override fun onTrackMoved() {
+        project?.let { ProjectManager.saveProject(it) }
+        isChanged = false
     }
 
     private val exportLauncher = registerForActivityResult(
@@ -760,7 +764,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 // Существующая дорожка
                 track.laneIndex = which
             }
-            isChanged = true
+            isChanged = false
             ProjectManager.saveProject(p)
             wave?.invalidate()
             Toast.makeText(this, "Перенесено на дорожку ${track.laneIndex + 1}", Toast.LENGTH_SHORT).show()
@@ -787,6 +791,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         p.restoreSnapshot(snapshot, p.dir!!)
         refreshView()
         isChanged = true
+        ProjectManager.saveProject(p)
     }
 
     private fun redo() {
@@ -800,6 +805,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         p.restoreSnapshot(snapshot, p.dir!!)
         refreshView()
         isChanged = true
+        ProjectManager.saveProject(p)
     }
 
     private fun refreshView() {

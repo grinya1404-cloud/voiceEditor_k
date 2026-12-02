@@ -26,6 +26,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
         fun onTrackLongPressed(track: ProjectTrack)
         fun onSeek(frame: Int)
         fun onTrackMoved()
+        fun onTrackMoveStarted()
     }
 
     private var listener: Listener? = null
@@ -213,6 +214,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     activeTrack = track
                     invalidate()
                     listener?.onTrackSelected(track)
+                    if (isEditMode) listener?.onTrackMoveStarted()
                 }
                 val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
                 listener?.onSeek(frame)
