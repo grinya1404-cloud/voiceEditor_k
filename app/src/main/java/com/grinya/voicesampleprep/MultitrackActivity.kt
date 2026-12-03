@@ -394,8 +394,15 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     override fun onSeek(frame: Int) {
-        mtPlayer?.seekToFrame(frame.coerceAtLeast(0))
-        wave?.setCursorFrame(frame.coerceAtLeast(0)) // красный курсор (тап)
+        val p = project ?: return
+        val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+        val shift = if (minOffset < 0) -minOffset else 0
+
+        // Позиция в буфере плеера = frame + shift (так как буфер сдвинут на shift)
+        val playerFrame = frame + shift
+        mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
+
+        wave?.setCursorFrame(frame.coerceAtLeast(0))
     }
 
     override fun onTrackMoveStarted() {
