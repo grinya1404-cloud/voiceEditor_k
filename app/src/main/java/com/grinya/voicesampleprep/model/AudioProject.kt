@@ -65,8 +65,12 @@ class AudioProject(
         }
     }
 
-    fun restoreSnapshot(snapshot: List<TrackSnapshot>, projectDir: java.io.File) {
-        // 1. Восстанавливаем поля существующих треков
+    fun restoreSnapshot(snapshot: List<TrackSnapshot>, projectDir: File) {
+        // 1. Удаляем треки, которых НЕТ в снапшоте (для Redo удаления)
+        val snapshotNames = snapshot.map { it.clipName }.toSet()
+        tracks.removeAll { it.clip.name !in snapshotNames }
+
+        // 2. Восстанавливаем/добавляем треки из снапшота
         for (snap in snapshot) {
             val track = tracks.firstOrNull { it.clip.name == snap.clipName }
             if (track != null) {
@@ -75,8 +79,7 @@ class AudioProject(
                 track.isMuted = snap.isMuted
                 track.isSolo = snap.isSolo
             } else {
-                // 2. Если трека нет — добавляем обратно
-                val file = java.io.File(projectDir, snap.clipName)
+                val file = File(projectDir, snap.clipName)
                 if (file.exists()) {
                     try {
                         val r = com.grinya.voicesampleprep.audio.WavReader.read(file)
