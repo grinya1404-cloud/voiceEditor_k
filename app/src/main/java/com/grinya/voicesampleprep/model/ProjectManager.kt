@@ -151,12 +151,12 @@ object ProjectManager {
         if (!jsonFile.exists()) return map
         try {
             val text = jsonFile.readText()
-            // Простой парсер: ищем блоки {...} внутри "tracks": [...]
             val trackRegex = "\\{([^}]+)\\}".toRegex()
             trackRegex.findAll(text).forEach { match ->
                 val block = match.groupValues[1]
                 val fileName = Regex("\"fileName\":\\s*\"([^\"]+)\"").find(block)?.groupValues?.get(1)
-                val offset = Regex("\"startOffsetFrames\":\\s*(\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                // ИСПРАВЛЕНО: (-?\d+) для отрицательных чисел
+                val offset = Regex("\"startOffsetFrames\":\\s*(-?\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 val lane = Regex("\"laneIndex\":\\s*(\\d+)").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 val isMuted = Regex("\"isMuted\":\\s*(true|false)").find(block)?.groupValues?.get(1)?.toBoolean() ?: false
                 val isSolo = Regex("\"isSolo\":\\s*(true|false)").find(block)?.groupValues?.get(1)?.toBoolean() ?: false

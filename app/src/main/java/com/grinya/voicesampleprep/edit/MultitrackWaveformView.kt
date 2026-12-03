@@ -41,6 +41,8 @@ class MultitrackWaveformView @JvmOverloads constructor(
     private var paddingPx = (8 * resources.displayMetrics.density).toInt()
     private var isEditMode = false
     private var playheadFrame = 0
+    // Красный курсор (перемещается тапом)
+    private var cursorFrame = 0
 
     // Линейка
     private var rulerHeightPx = (24 * resources.displayMetrics.density).toInt()
@@ -76,7 +78,13 @@ class MultitrackWaveformView @JvmOverloads constructor(
     }
 
     private val pPlayhead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF3B30.toInt()
+        color = 0xFF00FF00.toInt() // Зелёный — проигрывание
+        strokeWidth = 2f * resources.displayMetrics.density
+        style = Paint.Style.STROKE
+    }
+
+    private val pCursor = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFF0000.toInt() // Красный — курсор (тап)
         strokeWidth = 2f * resources.displayMetrics.density
         style = Paint.Style.STROKE
     }
@@ -144,6 +152,12 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
     fun setPlayheadFrame(frame: Int) {
         playheadFrame = frame
+        android.util.Log.d("MT", "setPlayheadFrame: $frame")
+        invalidate()
+    }
+
+    fun setCursorFrame(frame: Int) {
+        cursorFrame = frame
         invalidate()
     }
 
@@ -227,7 +241,8 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     // Перетаскивание трека — кэш НЕ трогаем
                     val dx = e.x - dragStartTouchX
                     val deltaFrames = (dx * viewFramesPerPixel).toInt()
-                    dt.startOffsetFrames = (dragStartOffset + deltaFrames).coerceAtLeast(0)
+                    // dt.startOffsetFrames = (dragStartOffset + deltaFrames).coerceAtLeast(0)
+                    dt.startOffsetFrames = dragStartOffset + deltaFrames
                     invalidate()
                 } else {
                     val dx = lastTouchX - e.x
@@ -235,6 +250,9 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     lastTouchX = e.x
                     clampView()
                     invalidate()
+                    // Курсор следует за пальцем при панорамировании
+                    val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
+                    listener?.onSeek(frame)
                 }
                 return true
             }
@@ -319,11 +337,15 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val centerX = w / 2f
         canvas.drawLine(centerX, 0f, centerX, (h - rulerHeightPx).toFloat(), pCenterLine)
 
-        // Playhead
+        // Зелёная полоса — проигрывание
         val playheadX = paddingPx + ((playheadFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
         if (playheadX >= paddingPx && playheadX <= w - paddingPx) {
             canvas.drawLine(playheadX, 0f, playheadX, (h - rulerHeightPx).toFloat(), pPlayhead)
         }
+
+        // Красная полоса — курсор (тап)
+        val cursorX = paddingPx + ((cursorFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
+        canvas.drawLine(cursorX, 0f, cursorX, (h - rulerHeightPx).toFloat(), pCursor)
 
         canvas.restore()
     }

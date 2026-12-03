@@ -106,8 +106,14 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         mtPlayer = MultitrackPlayer()
         mtPlayer?.setListener(object : AudioPlayer.Listener {
                 override fun onPosition(positionMs: Int) {
-                    val frame = (positionMs * (project?.sampleRate ?: 48000) / 1000)
-                    wave?.setPlayheadFrame(frame)
+                    val p = project ?: return
+                    val sr = p.sampleRate
+                    if (sr <= 0) return
+                    val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                    val shift = if (minOffset < 0) -minOffset else 0
+                    // Позиция в координатах проекта (учитываем смещение самого левого трека)
+                    val frame = ((positionMs.toLong() * sr / 1000) - shift)
+                    wave?.setPlayheadFrame(frame.toInt())
                 }
                 override fun onEnded() {
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
@@ -388,8 +394,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     override fun onSeek(frame: Int) {
-        mtPlayer?.seekToFrame(frame)
-        wave?.setPlayheadFrame(frame)
+        mtPlayer?.seekToFrame(frame.coerceAtLeast(0))
+        wave?.setCursorFrame(frame.coerceAtLeast(0)) // красный курсор (тап)
     }
 
     override fun onTrackMoveStarted() {
@@ -399,6 +405,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     override fun onTrackMoved() {
         // Просто помечаем, что были изменения. На диск не пишем.
         isChanged = true
+        refreshPlayer() // Пересобираем плеер с новыми
     }
 
     private val exportLauncher = registerForActivityResult(
@@ -417,11 +424,19 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
         Thread {
             try {
+                // Вычисляем минимальное смещение (может быть отрицательным)
+                val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                val shift = if (minOffset < 0) -minOffset else 0
+
+                // Общая длина с учетом сдвига
+                val maxEnd = p.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.frameCount() } ?: 0
+                val totalLen = maxEnd + shift
+
                 // Микшируем проект
-                val mixed = FloatArray(totalFrames * 2)
+                val mixed = FloatArray(totalLen * 2)
                 for (track in p.tracks) {
                     val pcm = track.clip.pcm
-                    val start = track.startOffsetFrames
+                    val start = track.startOffsetFrames + shift // Сдвигаем, чтобы не было отрицательных
                     for (i in 0 until pcm.size step 2) {
                         val destIdx = (start * 2) + i
                         if (destIdx + 1 < mixed.size) {
@@ -452,11 +467,19 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
         Thread {
             try {
+                // Вычисляем минимальное смещение (может быть отрицательным)
+                val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                val shift = if (minOffset < 0) -minOffset else 0
+
+                // Общая длина с учетом сдвига
+                val maxEnd = p.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.frameCount() } ?: 0
+                val totalLen = maxEnd + shift
+
                 // 1. Микшируем все треки (без mute/solo, экспортируем всё)
-                val mixed = FloatArray(totalFrames * 2)
+                val mixed = FloatArray(totalLen * 2)
                 for (track in p.tracks) {
                     val pcm = track.clip.pcm
-                    val start = track.startOffsetFrames
+                    val start = track.startOffsetFrames + shift // Сдвигаем, чтобы не было отрицательных
                     for (i in 0 until pcm.size step 2) {
                         val destIdx = (start * 2) + i
                         if (destIdx + 1 < mixed.size) {
@@ -523,10 +546,18 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
         Thread {
             try {
-                val mixed = FloatArray(totalFrames * 2)
+                // Вычисляем минимальное смещение (может быть отрицательным)
+                val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                val shift = if (minOffset < 0) -minOffset else 0
+
+                // Общая длина с учетом сдвига
+                val maxEnd = p.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.frameCount() } ?: 0
+                val totalLen = maxEnd + shift
+
+                val mixed = FloatArray(totalLen * 2)
                 for (track in p.tracks) {
                     val pcm = track.clip.pcm
-                    val start = track.startOffsetFrames
+                    val start = track.startOffsetFrames + shift // Сдвигаем, чтобы не было отрицательных
                     for (i in 0 until pcm.size step 2) {
                         val destIdx = (start * 2) + i
                         if (destIdx + 1 < mixed.size) {
@@ -554,11 +585,19 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
         Thread {
             try {
+                // Вычисляем минимальное смещение (может быть отрицательным)
+                val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                val shift = if (minOffset < 0) -minOffset else 0
+
+                // Общая длина с учетом сдвига
+                val maxEnd = p.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.frameCount() } ?: 0
+                val totalLen = maxEnd + shift
+
                 // 1. Микшируем
-                val mixed = FloatArray(totalFrames * 2)
+                val mixed = FloatArray(totalLen * 2)
                 for (track in p.tracks) {
                     val pcm = track.clip.pcm
-                    val start = track.startOffsetFrames
+                    val start = track.startOffsetFrames + shift // Сдвигаем, чтобы не было отрицательных
                     for (i in 0 until pcm.size step 2) {
                         val destIdx = (start * 2) + i
                         if (destIdx + 1 < mixed.size) {

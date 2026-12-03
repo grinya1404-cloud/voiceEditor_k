@@ -12,25 +12,26 @@ class MultitrackPlayer {
         player.setListener(l)
     }
 
-    fun prepare(project: AudioProject) {
-        val totalFrames = project.totalFrames()
+fun prepare(project: AudioProject) {
+        val minOffset = project.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+        val shift = if (minOffset < 0) -minOffset else 0
+
+        val maxEnd = project.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.frameCount() } ?: 0
+        val totalFrames = maxEnd + shift
         if (totalFrames <= 0) return
 
-        val mixed = FloatArray(totalFrames * 2)
+        val mixed = FloatArray(totalFrames * 2) // первые shift*2 сэмплов — нули
 
-        // Проверяем, есть ли Solo треки
         val hasSolo = project.tracks.any { it.isSolo }
 
         for (track in project.tracks) {
-            // Solo важнее Mute
-            if (hasSolo && !track.isSolo) continue // Если есть Solo, играем только Solo
-            if (track.isMuted && !track.isSolo) continue // Если Mute и не Solo, пропускаем
+            if (hasSolo && !track.isSolo) continue
+            if (track.isMuted && !track.isSolo) continue
 
             val pcm = track.clip.pcm
-            val start = track.startOffsetFrames
-            val length = pcm.size
-
-            for (i in 0 until length step 2) {
+            // НЕ добавляем shift к startOffsetFrames
+            val start = track.startOffsetFrames + shift // <-- сдвигаем на shift
+            for (i in 0 until pcm.size step 2) {
                 val destIdx = (start * 2) + i
                 if (destIdx + 1 < mixed.size) {
                     mixed[destIdx] += pcm[i]
