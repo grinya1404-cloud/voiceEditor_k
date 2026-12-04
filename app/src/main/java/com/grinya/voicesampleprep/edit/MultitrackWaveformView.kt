@@ -43,6 +43,9 @@ class MultitrackWaveformView @JvmOverloads constructor(
     private var playheadFrame = 0
     // Красный курсор (перемещается тапом)
     private var cursorFrame = 0
+    private var downX = 0f
+    private var downY = 0f
+    private var draggingCursor = false
 
     // Линейка
     private var rulerHeightPx = (24 * resources.displayMetrics.density).toInt()
@@ -152,7 +155,25 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
     fun setPlayheadFrame(frame: Int) {
         playheadFrame = frame
-        android.util.Log.d("MT", "setPlayheadFrame: $frame")
+
+        // Автоскролл: если playhead уходит за правый край, сдвигаем viewStartFrame
+        if (project != null) {
+            val playheadX = paddingPx + ((frame - viewStartFrame) / viewFramesPerPixel).toFloat()
+            val rightEdge = width - paddingPx
+            val leftEdge = paddingPx
+
+            if (playheadX > rightEdge - 50) {
+                // Сдвигаем так, чтобы playhead был у правого края (с отступом 50px)
+                viewStartFrame = frame - (rightEdge - 50 - paddingPx) * viewFramesPerPixel
+                clampView()
+            } else if (playheadX < leftEdge + 50) {
+                // Сдвигаем так, чтобы playhead был у левого края
+            //  viewStartFrame = frame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
+                viewStartFrame = frame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
+                clampView()
+            }
+        }
+
         invalidate()
     }
 
@@ -224,42 +245,77 @@ class MultitrackWaveformView @JvmOverloads constructor(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastTouchX = e.x
+                downX = e.x
+                downY = e.y
+
+                // Проверяем, попал ли тап по курсору (красная полоса)
+                val cursorX = paddingPx + ((cursorFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
+                val onCursor = Math.abs(e.x - cursorX) <= 20 // 20px зона захвата
+                if (onCursor) {
+                    draggingCursor = true
+                    return true
+                }
+
+                // Выбор активного трека
                 val track = findTrackAt(e.x, e.y)
                 if (track != null) {
                     activeTrack = track
                     invalidate()
                     listener?.onTrackSelected(track)
-                    // onTrackMoveStarted() здесь НЕ вызываем — только при реальном старте драга (long press)
                 }
-                val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
-                listener?.onSeek(frame)
+                // Курсор НЕ ставим здесь (только при коротком тапе в ACTION_UP)
                 return true
             }
+
             MotionEvent.ACTION_MOVE -> {
+                // 1. Перетаскивание курсора
+                if (draggingCursor) {
+                    val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
+                    cursorFrame = frame
+                    listener?.onSeek(frame)
+                    invalidate()
+                    return true
+                }
+
+                // 2. Перетаскивание трека
                 val dt = draggingTrack
                 if (dt != null) {
-                    // Перетаскивание трека — кэш НЕ трогаем
                     val dx = e.x - dragStartTouchX
                     val deltaFrames = (dx * viewFramesPerPixel).toInt()
-                    // dt.startOffsetFrames = (dragStartOffset + deltaFrames).coerceAtLeast(0)
                     dt.startOffsetFrames = dragStartOffset + deltaFrames
                     invalidate()
-                } else {
-                    val dx = lastTouchX - e.x
-                    viewStartFrame += dx * viewFramesPerPixel
-                    lastTouchX = e.x
-                    clampView()
-                    invalidate()
-                    // Курсор следует за пальцем при панорамировании
-                    val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
-                    listener?.onSeek(frame)
+                    return true
                 }
+
+                // 3. Скролл проекта
+                val dx = lastTouchX - e.x
+                viewStartFrame += dx * viewFramesPerPixel
+                lastTouchX = e.x
+                clampView()
+                invalidate()
                 return true
             }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (draggingCursor) {
+                    draggingCursor = false
+                    return true
+                }
+
                 if (draggingTrack != null) {
                     listener?.onTrackMoved()
                     draggingTrack = null
+                    return true
+                }
+
+                // Короткий тап (без движения) — ставим курсор
+                val dx = Math.abs(e.x - downX)
+                val dy = Math.abs(e.y - downY)
+                if (dx < 10 && dy < 10) {
+                    val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
+                    listener?.onSeek(frame)
+                    cursorFrame = frame
+                    invalidate()
                 }
                 return true
             }
@@ -288,6 +344,17 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
         // Сетка
         drawGrid(canvas, w, (h - rulerHeightPx), p)
+
+        // Границы проекта
+        val projectStartX = paddingPx + ((0 - viewStartFrame) / viewFramesPerPixel).toFloat()
+        val projectEndX = paddingPx + ((p.totalFrames() - viewStartFrame) / viewFramesPerPixel).toFloat()
+
+        if (projectStartX >= 0 && projectStartX <= w) {
+            canvas.drawLine(projectStartX, 0f, projectStartX, (h - rulerHeightPx).toFloat(), pProjectBound)
+        }
+        if (projectEndX >= 0 && projectEndX <= w) {
+            canvas.drawLine(projectEndX, 0f, projectEndX, (h - rulerHeightPx).toFloat(), pProjectBound)
+        }
 
         // Волны
         for (track in p.tracks) {
@@ -339,9 +406,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
         // Зелёная полоса — проигрывание
         val playheadX = paddingPx + ((playheadFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
-        if (playheadX >= paddingPx && playheadX <= w - paddingPx) {
-            canvas.drawLine(playheadX, 0f, playheadX, (h - rulerHeightPx).toFloat(), pPlayhead)
-        }
+        canvas.drawLine(playheadX, 0f, playheadX, (h - rulerHeightPx).toFloat(), pPlayhead)
 
         // Красная полоса — курсор (тап)
         val cursorX = paddingPx + ((cursorFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
@@ -476,6 +541,20 @@ class MultitrackWaveformView @JvmOverloads constructor(
         project = p
         // trackRects.clear() // <-- Очищаем кэш прямоугольников
         invalidate()       // <-- Принудительная перерисовка
+    }
+
+    fun getCursorFrame(): Int = cursorFrame
+
+    private val pProjectBound = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFAAAAAA.toInt() // Яркий серый
+        strokeWidth = 3f * resources.displayMetrics.density
+        style = Paint.Style.STROKE
+    }
+
+    fun setInitialPlayhead(frame: Int) {
+        playheadFrame = frame
+        cursorFrame = frame
+        invalidate()
     }
 
 }

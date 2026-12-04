@@ -101,6 +101,14 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         wave = findViewById(R.id.waveMultitrack)
         wave?.setListener(this)
         wave?.setProject(project)
+        val p = project
+        if (p != null) {
+            val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+            // Устанавливаем начальную позицию playhead и cursor на 0
+            wave?.post {
+                wave?.setInitialPlayhead(0)
+            }
+        }
 
         // Плеер
         mtPlayer = MultitrackPlayer()
@@ -111,13 +119,26 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     if (sr <= 0) return
                     val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
                     val shift = if (minOffset < 0) -minOffset else 0
-                    // Позиция в координатах проекта (учитываем смещение самого левого трека)
                     val frame = ((positionMs.toLong() * sr / 1000) - shift)
                     wave?.setPlayheadFrame(frame.toInt())
+                    // wave?.setCursorFrame(frame.toInt()) // <-- УБЕРИ, если есть
                 }
                 override fun onEnded() {
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
                     .setImageResource(android.R.drawable.ic_media_play)
+
+                    val p = project
+                    val cursor = wave?.getCursorFrame() ?: 0
+                    val target = if (cursor > 0) cursor else 0
+
+                    if (p != null) {
+                        val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                        val shift = if (minOffset < 0) -minOffset else 0
+                        val playerFrame = target + shift
+                        mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
+                    }
+
+                    wave?.setPlayheadFrame(target)
                 }
                 override fun onStateChanged(playing: Boolean) {
                     val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
@@ -172,11 +193,40 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         findViewById<Button>(R.id.btnL).setOnClickListener { toggleMute() }
         findViewById<Button>(R.id.btnR).setOnClickListener { toggleSolo() }
         findViewById<View>(R.id.btnPlay).setOnClickListener {
-            if (mtPlayer?.isPlaying() == true) mtPlayer?.pause() else mtPlayer?.play()
+            if (mtPlayer?.isPlaying() == true) {
+                mtPlayer?.pause()
+            } else {
+                // Перематываем плеер на позицию курсора (с учетом shift)
+                val p = project
+                val cursor = wave?.getCursorFrame() ?: 0
+                val target = if (cursor > 0) cursor else 0
+
+                if (p != null) {
+                    val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                    val shift = if (minOffset < 0) -minOffset else 0
+                    val playerFrame = target + shift
+                    mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
+                }
+
+                mtPlayer?.play()
+            }
         }
         findViewById<View>(R.id.btnStop).setOnClickListener {
             mtPlayer?.stop()
-            wave?.setPlayheadFrame(0)
+
+            val p = project
+            val cursor = wave?.getCursorFrame() ?: 0
+            val target = if (cursor > 0) cursor else 0
+
+            // Перематываем плеер на позицию курсора (с учетом shift)
+            if (p != null) {
+                val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+                val shift = if (minOffset < 0) -minOffset else 0
+                val playerFrame = target + shift
+                mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
+            }
+
+            wave?.setPlayheadFrame(target)
         }
         findViewById<View>(R.id.btnAddTrack).setOnClickListener {
             AlertDialog.Builder(this)
@@ -397,12 +447,9 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         val p = project ?: return
         val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
         val shift = if (minOffset < 0) -minOffset else 0
-
-        // Позиция в буфере плеера = frame + shift (так как буфер сдвинут на shift)
         val playerFrame = frame + shift
         mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
-
-        wave?.setCursorFrame(frame.coerceAtLeast(0))
+        wave?.setCursorFrame(frame.coerceAtLeast(0)) // <-- Устанавливаем курсор
     }
 
     override fun onTrackMoveStarted() {
