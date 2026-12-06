@@ -900,4 +900,14 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         updateTrackButtons()
     }
 
+    override fun onStop() {
+        super.onStop()
+        mtPlayer?.pause()
+    }
+    
+    override fun onPause() {
+    super.onPause()
+    // Останавливаем воспроизведение при уходе с экрана
+    mtPlayer?.pause()
+}
 }
