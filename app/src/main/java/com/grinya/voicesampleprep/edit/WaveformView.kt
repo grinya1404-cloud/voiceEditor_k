@@ -386,14 +386,48 @@ class WaveformView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setActivePlayheadFrame(f: Int) {
+    fun setActivePlayheadFrame(f: Int, autoScroll: Boolean = true) {
         activePlayFrame = max(0, min(totalFrames, f))
+        if (autoScroll) {
+            // Автоскролл к activePlayFrame
+            val playX = frameToX(activePlayFrame) + paddingPx
+            val rightEdge = width - paddingPx
+            val leftEdge = paddingPx
+            if (playX > rightEdge - 50) {
+                val newStart = activePlayFrame - (rightEdge - 50 - paddingPx) * viewFramesPerPixel
+                viewStartFrame = max(0.0, newStart)
+                clampView()
+            } else if (playX < leftEdge + 50) {
+                val newStart = activePlayFrame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
+                viewStartFrame = max(0.0, newStart)
+                clampView()
+            }
+        }
         invalidate()
     }
 
-    fun snapActivePlayheadFrame(f: Int) {
+    fun snapActivePlayheadFrame(f: Int, autoScroll: Boolean = false) {
         activePlayFrame = max(0, min(totalFrames, f))
+        if (autoScroll) {
+            autoScrollToFrame(activePlayFrame)
+        }
         invalidate()
+    }
+
+    private fun autoScrollToFrame(frame: Int) {
+        if (totalFrames <= 0) return
+        val playX = frameToX(frame) + paddingPx
+        val rightEdge = width - paddingPx
+        val leftEdge = paddingPx
+        if (playX > rightEdge - 50) {
+            val newStart = frame - (rightEdge - 50 - paddingPx) * viewFramesPerPixel
+            viewStartFrame = max(0.0, newStart)
+            clampView()
+        } else if (playX < leftEdge + 50) {
+            val newStart = frame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
+            viewStartFrame = max(0.0, newStart)
+            clampView()
+        }
     }
 
     fun getPlayheadFrame(): Int = playheadFrame
@@ -1393,7 +1427,7 @@ class WaveformView @JvmOverloads constructor(
         }
     }
     private fun drawIntervalsEditMode(canvas: Canvas, waveWidth: Int, waveTop: Int,
-                                      waveBottom: Int) {
+        waveBottom: Int) {
         val ei = exportIntervals
         if (ei == null || ei.isEmpty()) return
 
@@ -1430,7 +1464,7 @@ class WaveformView @JvmOverloads constructor(
             }
 
             val label = "${i + 1}: ${TimeFormat.formatMsShort(interval[0] * 1000 / sampleRate)} – " +
-                    TimeFormat.formatMsShort(interval[1] * 1000 / sampleRate)
+            TimeFormat.formatMsShort(interval[1] * 1000 / sampleRate)
             canvas.drawText(label, drawX1 + 8, offsetY + stripH / 2 + 4, pIntervalText)
 
             offsetY += stripH + 8f
@@ -1453,7 +1487,7 @@ class WaveformView @JvmOverloads constructor(
         val stripH: Float
         if (intervalsEditMode) {
             stripH = min(40f, waveH.toFloat() / max(1, count + 1))
-                .coerceAtLeast(24f)
+            .coerceAtLeast(24f)
         } else {
             stripH = 8f
         }

@@ -153,23 +153,28 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
     fun setEditMode(enabled: Boolean) { isEditMode = enabled; invalidate() }
 
-    fun setPlayheadFrame(frame: Int) {
+    fun setPlayheadFrame(frame: Int, autoScroll: Boolean = true) {
         playheadFrame = frame
 
-        // Автоскролл: если playhead уходит за правый край, сдвигаем viewStartFrame
-        if (project != null) {
+        if (autoScroll && project != null) {
+            val p = project!!
+            val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
+            // Жёсткий минимум для автоскролла: не левее начала самого раннего трека
+            val hardMinStart = minOffset.toDouble()
+
             val playheadX = paddingPx + ((frame - viewStartFrame) / viewFramesPerPixel).toFloat()
             val rightEdge = width - paddingPx
             val leftEdge = paddingPx
 
             if (playheadX > rightEdge - 50) {
-                // Сдвигаем так, чтобы playhead был у правого края (с отступом 50px)
-                viewStartFrame = frame - (rightEdge - 50 - paddingPx) * viewFramesPerPixel
+                // Уходит за правый край — сдвигаем вправо
+                val newStart = frame - (rightEdge - 50 - paddingPx) * viewFramesPerPixel
+                viewStartFrame = max(hardMinStart, newStart)
                 clampView()
             } else if (playheadX < leftEdge + 50) {
-                // Сдвигаем так, чтобы playhead был у левого края
-            //  viewStartFrame = frame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
-                viewStartFrame = frame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
+                // Уходит за левый край — сдвигаем влево, но не левее hardMinStart
+                val newStart = frame - (leftEdge + 50 - paddingPx) * viewFramesPerPixel
+                viewStartFrame = max(hardMinStart, newStart)
                 clampView()
             }
         }

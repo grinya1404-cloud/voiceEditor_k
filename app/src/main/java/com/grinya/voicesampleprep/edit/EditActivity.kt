@@ -403,10 +403,12 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
         }
 
         findViewById<View>(R.id.btnStop).setOnClickListener {
+            val p = player ?: return@setOnClickListener
+            val w = wave ?: return@setOnClickListener
             p.stop()
             isPaused = false
             val ph = w.getPlayheadFrame()
-            w.snapActivePlayheadFrame(ph)
+            w.snapActivePlayheadFrame(ph) // autoScroll = false по умолчанию
             w.setPlayheadFrame(ph)
             updateTimeLabel()
         }
@@ -725,15 +727,21 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
     // ---------- AudioPlayer.Listener ----------
 
     override fun onPosition(positionMs: Int) {
-        wave?.setActivePlayheadFrame(player?.getCurrentFrame() ?: 0)
+        val w = wave ?: return
+        val p = player ?: return
+        val autoScroll = p.isPlaying() && positionMs > 0
+        w.setActivePlayheadFrame(p.getCurrentFrame(), autoScroll = autoScroll)
         updateTimeLabel()
     }
 
     override fun onEnded() {
         isPaused = false
+        val p = player ?: return
+        val w = wave ?: return
         val c = clip ?: return
-        player?.setPlayRange(0, c.frameCount())
-        wave?.setActivePlayheadFrame(c.frameCount())
+        p.setPlayRange(0, c.frameCount())
+        val ph = w.getPlayheadFrame()
+        w.snapActivePlayheadFrame(ph)
         updateTimeLabel()
     }
 

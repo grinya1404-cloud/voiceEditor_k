@@ -120,8 +120,10 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
                     val shift = if (minOffset < 0) -minOffset else 0
                     val frame = ((positionMs.toLong() * sr / 1000) - shift)
-                    wave?.setPlayheadFrame(frame.toInt())
-                    // wave?.setCursorFrame(frame.toInt()) // <-- УБЕРИ, если есть
+
+                    // Автоскролл только если плеер играет
+                    val autoScroll = mtPlayer?.isPlaying() == true
+                    wave?.setPlayheadFrame(frame.toInt(), autoScroll = autoScroll)
                 }
                 override fun onEnded() {
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
@@ -138,7 +140,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                         mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
                     }
 
-                    wave?.setPlayheadFrame(target)
+                    // Отключаем автоскролл при окончании
+                    wave?.setPlayheadFrame(target, autoScroll = false)
                 }
                 override fun onStateChanged(playing: Boolean) {
                     val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
@@ -218,7 +221,6 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             val cursor = wave?.getCursorFrame() ?: 0
             val target = if (cursor > 0) cursor else 0
 
-            // Перематываем плеер на позицию курсора (с учетом shift)
             if (p != null) {
                 val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
                 val shift = if (minOffset < 0) -minOffset else 0
@@ -226,7 +228,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
             }
 
-            wave?.setPlayheadFrame(target)
+            // Отключаем автоскролл при stop
+            wave?.setPlayheadFrame(target, autoScroll = false)
         }
         findViewById<View>(R.id.btnAddTrack).setOnClickListener {
             AlertDialog.Builder(this)
