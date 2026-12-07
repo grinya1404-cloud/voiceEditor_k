@@ -5,10 +5,17 @@
     android:layout_height="match_parent"
     android:background="@color/bg">
 
+
     <com.grinya.voicesampleprep.edit.MultitrackWaveformView
         android:id="@+id/waveMultitrack"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <com.grinya.voicesampleprep.util.MemoryIndicatorView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="4dp" />
 
     <!-- Плавающая верхняя панель -->
     <LinearLayout

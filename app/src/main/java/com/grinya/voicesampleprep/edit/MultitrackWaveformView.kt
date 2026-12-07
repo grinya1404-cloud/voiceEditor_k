@@ -14,6 +14,7 @@ import com.grinya.voicesampleprep.model.ProjectTrack
 import kotlin.math.max
 import kotlin.math.min
 import android.graphics.RectF
+import com.grinya.voicesampleprep.model.AudioClip
 
 class MultitrackWaveformView @JvmOverloads constructor(
     context: Context,
@@ -476,17 +477,28 @@ class MultitrackWaveformView @JvmOverloads constructor(
         }
     }
 
-    private fun drawWaveformBlocks(canvas: Canvas, track: ProjectTrack, startX: Float, centerY: Float, halfH: Float, viewWidth: Int, color: Int) {
-        val pcm = track.clip.pcm
-        val totalFrames = pcm.size / 2
-        if (totalFrames == 0) return
+    private fun drawWaveformBlocks(
+        canvas: Canvas,
+        track: ProjectTrack,
+        startX: Float,
+        centerY: Float,
+        halfH: Float,
+        viewWidth: Int,
+        color: Int
+    ) {
+        val clip = track.clip
+        val peaks = clip.peaks ?: return
+        val blockCount = peaks.size / 2
+        if (blockCount == 0) return
 
         val blockWidthPx = 6f
         val blockGapPx = 2f
+        val totalFrames = clip.frameCount()
+        if (totalFrames <= 0) return
 
         var maxAmp = 0.001f
-        for (i in pcm.indices) {
-            val v = kotlin.math.abs(pcm[i])
+        for (i in peaks.indices) {
+            val v = kotlin.math.abs(peaks[i])
             if (v > maxAmp) maxAmp = v
         }
         val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
@@ -503,45 +515,47 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val numBlocks = (visibleWidth / stepPx).toInt()
         val startCanvasX = paddingPx
 
+        val blockSize = AudioClip.PEAK_BLOCK_SIZE
+
         for (i in 0 until numBlocks) {
             val blockCanvasX = startCanvasX + i * stepPx
             if (blockCanvasX < paddingPx || blockCanvasX > viewWidth - paddingPx) continue
 
             val localX = blockCanvasX - startX
             val frameStart = (localX * viewFramesPerPixel).toInt()
-            val frameEnd = min(((localX + blockWidthPx) * viewFramesPerPixel).toInt(), totalFrames)
+            val frameEnd = ((localX + blockWidthPx) * viewFramesPerPixel).toInt()
 
-            if (frameStart < 0 || frameStart >= totalFrames) continue
+            val peakStart = frameStart / blockSize
+            val peakEnd = frameEnd / blockSize
+            if (peakStart < 0 || peakStart >= blockCount) continue
 
             var minVal = 0f
             var maxVal = 0f
             var found = false
 
-            for (f in frameStart until frameEnd) {
-                val l = pcm[f * 2]
-                val r = pcm[f * 2 + 1]
-                val mix = (l + r) * 0.5f
+            for (p in peakStart until minOf(peakEnd + 1, blockCount)) {
+                val mn = peaks[p * 2]
+                val mx = peaks[p * 2 + 1]
                 if (!found) {
-                    minVal = mix
-                    maxVal = mix
+                    minVal = mn
+                    maxVal = mx
                     found = true
                 } else {
-                    if (mix < minVal) minVal = mix
-                    if (mix > maxVal) maxVal = mix
+                    if (mn < minVal) minVal = mn
+                    if (mx > maxVal) maxVal = mx
                 }
             }
 
             if (found) {
-                val maxAmpInBlock = max(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
+                val maxAmpInBlock = maxOf(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
                 val amp = (maxAmpInBlock * gain).coerceIn(0f, 1f)
-
                 val topY = centerY - (amp * halfH)
                 val botY = centerY + (amp * halfH)
-
                 canvas.drawRect(blockCanvasX, topY, blockCanvasX + blockWidthPx, botY, paint)
             }
         }
     }
+    
     fun refreshProject(p: AudioProject?) {
         project = p
         // trackRects.clear() // <-- Очищаем кэш прямоугольников

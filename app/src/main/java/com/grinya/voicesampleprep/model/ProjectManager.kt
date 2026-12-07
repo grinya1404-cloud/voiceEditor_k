@@ -21,6 +21,7 @@ object ProjectManager {
             val r = WavReader.read(f)
             val clip = AudioClip(f.name, r.pcm, r.sampleRate)
             clip.dir = f
+            clip.loadPeaks() // <-- Загружаем/генерируем пики
 
             val baseName = f.nameWithoutExtension
             val prefix = baseName.substringBeforeLast('_', baseName)

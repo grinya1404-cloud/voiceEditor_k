@@ -51,6 +51,12 @@ class AudioPlayer {
     private var playRight: Boolean = true
     private var playGeneration: Int = 0
 
+    private var startOffsetFrames = 0
+
+    fun setStartOffset(offset: Int) {
+        this.startOffsetFrames = offset
+    }
+
     init {
         positionTick = object : Runnable {
             override fun run() {
@@ -73,8 +79,8 @@ class AudioPlayer {
                     if (frameToReport > endFrame) frameToReport = endFrame
                     if (frameToReport < 0) frameToReport = 0
 
-                    currentFrame = frameToReport
-                    l.onPosition(currentFrame * 1000 / RATE)
+                    currentFrame = frameToReport + startOffsetFrames
+                    listener?.onPosition(currentFrame * 1000 / RATE)
                     ui.postDelayed(this, 16)
                 }
             }
@@ -136,7 +142,7 @@ class AudioPlayer {
     fun play() {
         Log.d(
             "PLAYER", "play() called. currentFrame=$currentFrame endFrame=$endFrame " +
-                "totalFrames=$totalFrames"
+            "totalFrames=$totalFrames"
         )
 
         val src = pcm ?: return
@@ -163,164 +169,164 @@ class AudioPlayer {
         val durationSec = framesToPlay.toDouble() / RATE
 
         val thread = Thread(Runnable {
-            val attributes = AudioAttributes.Builder()
+                val attributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
-            val format = AudioFormat.Builder()
+                val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setSampleRate(RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .build()
 
-            if (durationSec < 10.0) {
-                // --- КОРОТКИЙ ФАЙЛ ---
-                val numFrames = framesToPlay
-                val data = FloatArray(numFrames * CHANNELS)
-                System.arraycopy(src, playStartFrame * CHANNELS, data, 0, numFrames * CHANNELS)
+                if (durationSec < 10.0) {
+                    // --- КОРОТКИЙ ФАЙЛ ---
+                    val numFrames = framesToPlay
+                    val data = FloatArray(numFrames * CHANNELS)
+                    System.arraycopy(src, playStartFrame * CHANNELS, data, 0, numFrames * CHANNELS)
 
-                for (i in data.indices step 2) {
-                    if (!playLeft) data[i] = 0f
-                    if (!playRight) data[i + 1] = 0f
-                }
+                    for (i in data.indices step 2) {
+                        if (!playLeft) data[i] = 0f
+                        if (!playRight) data[i + 1] = 0f
+                    }
 
-                val t = AudioTrack.Builder()
+                    val t = AudioTrack.Builder()
                     .setAudioAttributes(attributes)
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(numFrames * CHANNELS * 4)
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
 
-                track = t
-                val bb = ByteBuffer.allocateDirect(data.size * 4)
-                bb.order(ByteOrder.nativeOrder())
-                bb.asFloatBuffer().put(data)
-                t.write(bb, data.size * 4, AudioTrack.WRITE_BLOCKING)
-                t.play()
+                    track = t
+                    val bb = ByteBuffer.allocateDirect(data.size * 4)
+                    bb.order(ByteOrder.nativeOrder())
+                    bb.asFloatBuffer().put(data)
+                    t.write(bb, data.size * 4, AudioTrack.WRITE_BLOCKING)
+                    t.play()
 
-                val startTime = System.currentTimeMillis()
-                val durationMs = (durationSec * 1000).toLong()
+                    val startTime = System.currentTimeMillis()
+                    val durationMs = (durationSec * 1000).toLong()
 
-                while (playing && myGeneration == playGeneration) {
+                    while (playing && myGeneration == playGeneration) {
+                        try {
+                            Thread.sleep(20)
+                        } catch (ignored: InterruptedException) {
+                        }
+                        val elapsed = System.currentTimeMillis() - startTime
+                        if (elapsed >= durationMs) break
+                    }
+
                     try {
-                        Thread.sleep(20)
-                    } catch (ignored: InterruptedException) {
+                        t.stop()
+                    } catch (ignored: Exception) {
                     }
-                    val elapsed = System.currentTimeMillis() - startTime
-                    if (elapsed >= durationMs) break
-                }
-
-                try {
-                    t.stop()
-                } catch (ignored: Exception) {
-                }
-                try {
-                    t.release()
-                } catch (ignored: Exception) {
-                }
-                if (track === t) track = null
-
-                if (myGeneration == playGeneration) {
-                    playing = false
-                    if (currentFrame < endFrame) currentFrame = endFrame
-                }
-
-                ui.post {
-                    if (myGeneration != playGeneration) return@post
-                    listener?.let {
-                        it.onStateChanged(false)
-                        it.onPosition(currentFrame * 1000 / RATE)
-                        if (currentFrame >= endFrame) it.onEnded()
+                    try {
+                        t.release()
+                    } catch (ignored: Exception) {
                     }
-                }
-            } else {
-                // --- ДЛИННЫЙ ФАЙЛ ---
-                val minBuf = AudioTrack.getMinBufferSize(
-                    RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT
-                )
-                val bufSize = maxOf(minBuf, 65536)
+                    if (track === t) track = null
 
-                val t = AudioTrack.Builder()
+                    if (myGeneration == playGeneration) {
+                        playing = false
+                        if (currentFrame < endFrame) currentFrame = endFrame
+                    }
+
+                    ui.post {
+                        if (myGeneration != playGeneration) return@post
+                        listener?.let {
+                            it.onStateChanged(false)
+                            it.onPosition(currentFrame * 1000 / RATE)
+                            if (currentFrame >= endFrame) it.onEnded()
+                        }
+                    }
+                } else {
+                    // --- ДЛИННЫЙ ФАЙЛ ---
+                    val minBuf = AudioTrack.getMinBufferSize(
+                        RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT
+                    )
+                    val bufSize = maxOf(minBuf, 65536)
+
+                    val t = AudioTrack.Builder()
                     .setAudioAttributes(attributes)
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(bufSize)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
 
-                track = t
-                t.play()
+                    track = t
+                    t.play()
 
-                Thread(Runnable {
-                    val ts = AudioTimestamp()
-                    while (playing && myGeneration == playGeneration) {
-                        if (t.getTimestamp(ts)) {
-                            lastTimestampNanos = ts.nanoTime
-                            lastTimestampFrame = ts.framePosition
-                            hasValidTimestamp = true
+                    Thread(Runnable {
+                            val ts = AudioTimestamp()
+                            while (playing && myGeneration == playGeneration) {
+                                if (t.getTimestamp(ts)) {
+                                    lastTimestampNanos = ts.nanoTime
+                                    lastTimestampFrame = ts.framePosition
+                                    hasValidTimestamp = true
+                                }
+                                try {
+                                    Thread.sleep(100)
+                                } catch (ignored: InterruptedException) {
+                                }
+                            }
+                        }, "AudioSync").start()
+
+                    var chunk = bufSize / 4 / CHANNELS
+                    if (chunk <= 0) chunk = 1024
+                    var frame = playStartFrame
+
+                    while (frame < endFrame && playing && myGeneration == playGeneration) {
+                        val n = minOf(chunk, endFrame - frame)
+                        val block = FloatArray(n * CHANNELS)
+                        System.arraycopy(src, frame * CHANNELS, block, 0, n * CHANNELS)
+
+                        for (i in block.indices step 2) {
+                            if (!playLeft) block[i] = 0f
+                            if (!playRight) block[i + 1] = 0f
                         }
-                        try {
-                            Thread.sleep(100)
-                        } catch (ignored: InterruptedException) {
+                        var written = 0
+                        val totalToWrite = block.size
+                        while (written < totalToWrite && playing && myGeneration == playGeneration) {
+                            val w = t.write(block, written, totalToWrite - written, AudioTrack.WRITE_BLOCKING)
+                            if (w < 0) {
+                                Log.e("PLAYER", "write error=$w")
+                                break
+                            }
+                            written += w
+                        }
+                        frame += n
+                    }
+
+                    hasValidTimestamp = false
+                    try {
+                        Thread.sleep(100)
+                    } catch (ignored: InterruptedException) {
+                    }
+                    try {
+                        t.stop()
+                    } catch (ignored: Exception) {
+                    }
+                    try {
+                        t.release()
+                    } catch (ignored: Exception) {
+                    }
+                    if (track === t) track = null
+
+                    if (myGeneration == playGeneration) {
+                        playing = false
+                        currentFrame = minOf(currentFrame, endFrame)
+                    }
+
+                    ui.post {
+                        if (myGeneration != playGeneration) return@post
+                        listener?.let {
+                            it.onStateChanged(false)
+                            it.onPosition(currentFrame * 1000 / RATE)
+                            if (currentFrame >= endFrame) it.onEnded()
                         }
                     }
-                }, "AudioSync").start()
-
-                var chunk = bufSize / 4 / CHANNELS
-                if (chunk <= 0) chunk = 1024
-                var frame = playStartFrame
-
-                while (frame < endFrame && playing && myGeneration == playGeneration) {
-                    val n = minOf(chunk, endFrame - frame)
-                    val block = FloatArray(n * CHANNELS)
-                    System.arraycopy(src, frame * CHANNELS, block, 0, n * CHANNELS)
-
-                    for (i in block.indices step 2) {
-                        if (!playLeft) block[i] = 0f
-                        if (!playRight) block[i + 1] = 0f
-                    }
-                    var written = 0
-                    val totalToWrite = block.size
-                    while (written < totalToWrite && playing && myGeneration == playGeneration) {
-                        val w = t.write(block, written, totalToWrite - written, AudioTrack.WRITE_BLOCKING)
-                        if (w < 0) {
-                            Log.e("PLAYER", "write error=$w")
-                            break
-                        }
-                        written += w
-                    }
-                    frame += n
                 }
-
-                hasValidTimestamp = false
-                try {
-                    Thread.sleep(100)
-                } catch (ignored: InterruptedException) {
-                }
-                try {
-                    t.stop()
-                } catch (ignored: Exception) {
-                }
-                try {
-                    t.release()
-                } catch (ignored: Exception) {
-                }
-                if (track === t) track = null
-
-                if (myGeneration == playGeneration) {
-                    playing = false
-                    currentFrame = minOf(currentFrame, endFrame)
-                }
-
-                ui.post {
-                    if (myGeneration != playGeneration) return@post
-                    listener?.let {
-                        it.onStateChanged(false)
-                        it.onPosition(currentFrame * 1000 / RATE)
-                        if (currentFrame >= endFrame) it.onEnded()
-                    }
-                }
-            }
-        }, "AudioPlayer")
+            }, "AudioPlayer")
 
         playerThread = thread
         thread.start()
@@ -348,7 +354,7 @@ class AudioPlayer {
     }
 
     private fun notifyPosition() {
-        listener?.onPosition(currentFrame * 1000 / RATE)
+        listener?.onPosition((currentFrame + startOffsetFrames) * 1000 / RATE)
     }
 
     fun release() {

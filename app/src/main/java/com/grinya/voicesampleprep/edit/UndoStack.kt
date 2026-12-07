@@ -2,18 +2,13 @@ package com.grinya.voicesampleprep.edit
 
 import java.util.ArrayDeque
 
-/**
- * История состояний PCM. Хранит снапшоты float[].
- * Ограничение по суммарной памяти (по умолчанию 64 МБ — с запасом для 1-мин стерео).
- */
 class UndoStack @JvmOverloads constructor(
-    private val maxBytes: Long = 64L * 1024 * 1024, // 64 МБ
+    private val maxBytes: Long = 64L * 1024 * 1024 // 64 МБ
 ) {
-
     class Snapshot(
-        val pcm: FloatArray,
+        val pcm: FloatArray?, // null, если PCM не менялся
         markers: List<Int>,
-        exportIntervals: List<IntArray>?,
+        exportIntervals: List<IntArray>?
     ) {
         val markers: MutableList<Int> = ArrayList(markers)
         val exportIntervals: MutableList<IntArray> = ArrayList()
@@ -31,43 +26,51 @@ class UndoStack @JvmOverloads constructor(
     private val redo = ArrayDeque<Snapshot>()
     private var currentBytes: Long = 0
 
-    /** Сохранить состояние ПЕРЕД изменением. */
-    fun push(pcm: FloatArray, markers: List<Int>, exportIntervals: List<IntArray>?) {
-        val s = Snapshot(pcm, markers, exportIntervals)
+    /** Сохраняет состояние ПЕРЕД изменением. */
+    fun push(pcm: FloatArray?, markers: List<Int>, exportIntervals: List<IntArray>?) {
+        // Копируем PCM только если он передан (не null)
+        val pcmCopy = pcm?.copyOf()
+        val s = Snapshot(pcmCopy, markers, exportIntervals)
         undo.push(s)
-        currentBytes += pcm.size.toLong() * 4
+        if (pcmCopy != null) {
+            currentBytes += pcmCopy.size.toLong() * 4
+        }
         redo.clear()
-        // выбрасываем старейшие, если превысили лимит (оставляем хотя бы 1)
+        
+        // Выбрасываем старейшие, если превысили лимит (оставляем хотя бы 1)
         while (currentBytes > maxBytes && undo.size > 1) {
             val old = undo.removeLast()
-            currentBytes -= old.pcm.size.toLong() * 4
+            old.pcm?.let { currentBytes -= it.size.toLong() * 4 }
         }
     }
 
     fun canUndo(): Boolean = undo.isNotEmpty()
-
     fun canRedo(): Boolean = redo.isNotEmpty()
 
-    fun getCurrentBytes(): Long = currentBytes
-
-    fun getMaxBytes(): Long = maxBytes
-
-    /** Вернуть предыдущее состояние и положить текущее в redo. */
-    fun undo(pcm: FloatArray, markers: List<Int>, exportIntervals: List<IntArray>?): Snapshot? {
+    /** Возвращает предыдущее состояние и кладет текущее в redo. */
+    fun undo(currentPcm: FloatArray?, markers: List<Int>, exportIntervals: List<IntArray>?): Snapshot? {
         if (undo.isEmpty()) return null
         val prev = undo.pop()
-        currentBytes -= prev.pcm.size.toLong() * 4
-        val cur = Snapshot(pcm, markers, exportIntervals)
+        prev.pcm?.let { currentBytes -= it.size.toLong() * 4 }
+        
+        // Текущее состояние кладем в redo (с копией PCM, если prev содержал PCM)
+        val curPcm = if (prev.pcm != null) currentPcm?.copyOf() else null
+        val cur = Snapshot(curPcm, markers, exportIntervals)
         redo.push(cur)
         return prev
     }
 
-    fun redo(pcm: FloatArray, markers: List<Int>, exportIntervals: List<IntArray>?): Snapshot? {
+    fun redo(currentPcm: FloatArray?, markers: List<Int>, exportIntervals: List<IntArray>?): Snapshot? {
         if (redo.isEmpty()) return null
         val next = redo.pop()
-        val cur = Snapshot(pcm, markers, exportIntervals)
+        
+        // Текущее состояние кладем в undo (с копией PCM, если next содержит PCM)
+        val curPcm = if (next.pcm != null) currentPcm?.copyOf() else null
+        val cur = Snapshot(curPcm, markers, exportIntervals)
         undo.push(cur)
-        currentBytes += cur.pcm.size.toLong() * 4
+        if (curPcm != null) {
+            currentBytes += curPcm.size.toLong() * 4
+        }
         return next
     }
 

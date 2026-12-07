@@ -59,7 +59,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
             if (newestFile != null && p.tracks.none { it.clip.name == newestFile.name }) {
                 // Добавляем с нужным laneIndex
-                val targetLane = activeTrack?.laneIndex ?: 0
+                val maxLane = p.tracks.maxOfOrNull { it.laneIndex } ?: -1
+                val targetLane = maxLane + 1
                 val r = com.grinya.voicesampleprep.audio.WavReader.read(newestFile)
                 val newClip = com.grinya.voicesampleprep.model.AudioClip(newestFile.name, r.pcm, r.sampleRate)
                 newClip.dir = newestFile
@@ -112,35 +113,20 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
         // Плеер
         mtPlayer = MultitrackPlayer()
-        mtPlayer?.setListener(object : AudioPlayer.Listener {
+        mtPlayer?.setListener(object : MultitrackPlayer.Listener {
                 override fun onPosition(positionMs: Int) {
                     val p = project ?: return
                     val sr = p.sampleRate
                     if (sr <= 0) return
-                    val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
-                    val shift = if (minOffset < 0) -minOffset else 0
-                    val frame = ((positionMs.toLong() * sr / 1000) - shift)
-
-                    // Автоскролл только если плеер играет
+                    val frame = positionMs.toLong() * sr / 1000
                     val autoScroll = mtPlayer?.isPlaying() == true
                     wave?.setPlayheadFrame(frame.toInt(), autoScroll = autoScroll)
                 }
                 override fun onEnded() {
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
                     .setImageResource(android.R.drawable.ic_media_play)
-
-                    val p = project
                     val cursor = wave?.getCursorFrame() ?: 0
                     val target = if (cursor > 0) cursor else 0
-
-                    if (p != null) {
-                        val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
-                        val shift = if (minOffset < 0) -minOffset else 0
-                        val playerFrame = target + shift
-                        mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
-                    }
-
-                    // Отключаем автоскролл при окончании
                     wave?.setPlayheadFrame(target, autoScroll = false)
                 }
                 override fun onStateChanged(playing: Boolean) {
@@ -149,6 +135,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     .setImageResource(icon)
                 }
         })
+
         project?.let { mtPlayer?.prepare(it) }
 
         // Кнопки
@@ -199,36 +186,15 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             if (mtPlayer?.isPlaying() == true) {
                 mtPlayer?.pause()
             } else {
-                // Перематываем плеер на позицию курсора (с учетом shift)
-                val p = project
                 val cursor = wave?.getCursorFrame() ?: 0
                 val target = if (cursor > 0) cursor else 0
-
-                if (p != null) {
-                    val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
-                    val shift = if (minOffset < 0) -minOffset else 0
-                    val playerFrame = target + shift
-                    mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
-                }
-
-                mtPlayer?.play()
+                mtPlayer?.playFrom(target)
             }
         }
         findViewById<View>(R.id.btnStop).setOnClickListener {
             mtPlayer?.stop()
-
-            val p = project
             val cursor = wave?.getCursorFrame() ?: 0
             val target = if (cursor > 0) cursor else 0
-
-            if (p != null) {
-                val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
-                val shift = if (minOffset < 0) -minOffset else 0
-                val playerFrame = target + shift
-                mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
-            }
-
-            // Отключаем автоскролл при stop
             wave?.setPlayheadFrame(target, autoScroll = false)
         }
         findViewById<View>(R.id.btnAddTrack).setOnClickListener {
@@ -311,7 +277,10 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         val wasPlaying = mtPlayer?.isPlaying() == true
         mtPlayer?.pause()
         mtPlayer?.prepare(p)
-        if (wasPlaying) mtPlayer?.play()
+        if (wasPlaying) {
+            val cursor = wave?.getCursorFrame() ?: 0
+            mtPlayer?.playFrom(cursor)
+        }
         wave?.invalidate()
     }
 
@@ -423,8 +392,9 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 com.grinya.voicesampleprep.audio.WavWriter.write(out, r.pcm, r.sampleRate, r.sampleRate, 16, false, false, false, false, false)
 
                 runOnUiThread {
-                    // 1. Добавляем трек в текущий project с нужным laneIndex
-                    val targetLane = activeTrack?.laneIndex ?: 0
+                    // Всегда на новую дорожку
+                    val maxLane = p.tracks.maxOfOrNull { it.laneIndex } ?: -1
+                    val targetLane = maxLane + 1
                     val newClip = com.grinya.voicesampleprep.model.AudioClip(out.name, r.pcm, r.sampleRate)
                     newClip.dir = out
                     val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
@@ -447,12 +417,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     override fun onSeek(frame: Int) {
-        val p = project ?: return
-        val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
-        val shift = if (minOffset < 0) -minOffset else 0
-        val playerFrame = frame + shift
-        mtPlayer?.seekToFrame(playerFrame.coerceAtLeast(0))
-        wave?.setCursorFrame(frame.coerceAtLeast(0)) // <-- Устанавливаем курсор
+        mtPlayer?.seekToFrame(frame.coerceAtLeast(0)) // <-- Без shift
+        wave?.setCursorFrame(frame.coerceAtLeast(0))
     }
 
     override fun onTrackMoveStarted() {
@@ -802,7 +768,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
                 runOnUiThread {
                     // 1. Добавляем трек в текущий project с нужным laneIndex
-                    val targetLane = activeTrack?.laneIndex ?: 0
+                    val maxLane = p.tracks.maxOfOrNull { it.laneIndex } ?: -1
+                    val targetLane = maxLane + 1
                     val r = com.grinya.voicesampleprep.audio.WavReader.read(out)
                     val newClip = com.grinya.voicesampleprep.model.AudioClip(out.name, r.pcm, r.sampleRate)
                     newClip.dir = out
@@ -904,10 +871,10 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         super.onStop()
         mtPlayer?.pause()
     }
-    
+
     override fun onPause() {
-    super.onPause()
-    // Останавливаем воспроизведение при уходе с экрана
-    mtPlayer?.pause()
-}
+        super.onPause()
+        // Останавливаем воспроизведение при уходе с экрана
+        mtPlayer?.pause()
+    }
 }

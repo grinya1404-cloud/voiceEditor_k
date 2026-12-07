@@ -3,6 +3,7 @@ package com.grinya.voicesampleprep.model
 import com.grinya.voicesampleprep.audio.WavWriter
 import com.grinya.voicesampleprep.edit.UndoStack
 import com.grinya.voicesampleprep.util.AudioOps
+import com.grinya.voicesampleprep.audio.WavReader
 import java.io.File
 import java.io.IOException
 import java.util.TreeSet
@@ -20,9 +21,16 @@ class AudioClip(
     @JvmField var markers: MutableList<Int> = ArrayList() // индексы фреймов
     @JvmField var exportIntervals: MutableList<IntArray> = ArrayList()
 
+    // Файл с пиками (рядом с WAV)
+    @JvmField var peaksFile: File? = null
+    // Пики (min, max на каждый блок)
+    @JvmField var peaks: FloatArray? = null
+    // Размер блока в сэмплах (например, 256)
+
     private val history = UndoStack()
 
     companion object {
+        const val PEAK_BLOCK_SIZE = 256
         const val CHANNELS = 2
         const val SAMPLE_RATE = 48000
     }
@@ -282,9 +290,14 @@ class AudioClip(
     }
 
     // ---------- undo/redo ----------
-
+    /** Сохраняет и PCM, и метаданные (для операций, меняющих звук). */
     private fun pushHistory() {
-        history.push(pcm.copyOf(), markers, exportIntervals)
+        history.push(pcm, markers, exportIntervals)
+    }
+
+    /** Сохраняет только метаданные (для маркеров, интервалов, mute/solo). */
+    private fun pushMetaHistory() {
+        history.push(null, markers, exportIntervals) // pcm = null
     }
 
     fun canUndo(): Boolean = history.canUndo()
@@ -294,7 +307,8 @@ class AudioClip(
     fun undo() {
         val s = history.undo(pcm, markers, exportIntervals)
         if (s != null) {
-            pcm = s.pcm
+            // Восстанавливаем PCM только если он был сохранен
+            s.pcm?.let { pcm = it }
             markers = s.markers
             exportIntervals = s.exportIntervals
         }
@@ -303,7 +317,7 @@ class AudioClip(
     fun redo() {
         val s = history.redo(pcm, markers, exportIntervals)
         if (s != null) {
-            pcm = s.pcm
+            s.pcm?.let { pcm = it }
             markers = s.markers
             exportIntervals = s.exportIntervals
         }
@@ -314,7 +328,7 @@ class AudioClip(
     fun addMarker(frame: Int) {
         val f = max(0, min(frameCount() - 1, frame))
         if (!markers.contains(f)) {
-            pushHistory()
+            pushMetaHistory()
             markers.add(f)
             markers.sort()
         }
@@ -322,14 +336,14 @@ class AudioClip(
 
     fun removeMarker(frame: Int) {
         if (markers.contains(frame)) {
-            pushHistory()
+            pushMetaHistory()
             markers.remove(frame)
         }
     }
 
     fun clearMarkers() {
         if (markers.isNotEmpty()) {
-            pushHistory()
+            pushMetaHistory()
             markers.clear()
         }
     }
@@ -343,7 +357,7 @@ class AudioClip(
         val target = max(0, min(frameCount() - 1, newFrame))
         if (markers.contains(target)) return false
 
-        pushHistory()
+        pushMetaHistory()
 
         markers.remove(oldFrame)
         markers.add(target)
@@ -433,24 +447,24 @@ class AudioClip(
         for (i in exportIntervals) {
             if (i[0] == startMarker && i[1] == endMarker) return false
         }
-        pushHistory()
+        pushMetaHistory()
         exportIntervals.add(intArrayOf(startMarker, endMarker))
         return true
     }
 
     fun removeExportInterval(startMarker: Int, endMarker: Int) {
         val changed = exportIntervals.removeAll { it[0] == startMarker && it[1] == endMarker }
-        if (changed) pushHistory()
+        if (changed) pushMetaHistory()
     }
 
     fun removeExportIntervalsWithMarker(marker: Int) {
         val changed = exportIntervals.removeAll { it[0] == marker || it[1] == marker }
-        if (changed) pushHistory()
+        if (changed) pushMetaHistory()
     }
 
     fun clearExportIntervals() {
         if (exportIntervals.isNotEmpty()) {
-            pushHistory()
+            pushMetaHistory()
             exportIntervals.clear()
         }
     }
@@ -524,9 +538,92 @@ class AudioClip(
         val d = dir ?: throw IOException("No file")
         WavWriter.write(d, pcm, sampleRate, sampleRate, 16, false, false, false, false, false)
 
+        peaksFile?.delete() // Удаляем старый кэш пиков
+        peaks = null
+        generatePeaks() // Пересчитываем
+
         val meta = AudioMeta.load(d)
         meta.markers = ArrayList(markers)
         meta.exportIntervals = exportIntervals.map { intArrayOf(it[0], it[1]) }.toMutableList()
         AudioMeta.save(d, meta)
     }
+
+    /** Загружает пики из файла .peaks (или генерирует, если нет). */
+    fun loadPeaks() {
+        val d = dir ?: return
+        peaksFile = File(d.absolutePath + ".peaks")
+
+        if (peaksFile?.exists() == true) {
+            try {
+                readPeaksFromFile()
+                return
+            } catch (e: Exception) {
+                // Если файл битый — перегенерируем
+            }
+        }
+
+        generatePeaks()
+    }
+
+    private fun generatePeaks() {
+        val p = pcm
+        val frames = p.size / CHANNELS
+        val blockCount = (frames + PEAK_BLOCK_SIZE - 1) / PEAK_BLOCK_SIZE
+        val result = FloatArray(blockCount * 2) // [min, max] на блок
+
+        for (b in 0 until blockCount) {
+            val start = b * PEAK_BLOCK_SIZE
+            val end = minOf(start + PEAK_BLOCK_SIZE, frames)
+            var minVal = 0f
+            var maxVal = 0f
+            for (f in start until end) {
+                val l = p[f * CHANNELS]
+                val r = p[f * CHANNELS + 1]
+                val mix = (l + r) * 0.5f
+                if (mix < minVal) minVal = mix
+                if (mix > maxVal) maxVal = mix
+            }
+            result[b * 2] = minVal
+            result[b * 2 + 1] = maxVal
+        }
+        peaks = result
+        savePeaksToFile()
+    }
+
+    private fun savePeaksToFile() {
+        val pf = peaksFile ?: return
+        val p = peaks ?: return
+        try {
+            java.io.FileOutputStream(pf).use { out ->
+                val buf = java.nio.ByteBuffer.allocate(p.size * 4)
+                buf.order(java.nio.ByteOrder.nativeOrder())
+                buf.asFloatBuffer().put(p)
+                out.write(buf.array())
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("PEAKS", "Ошибка сохранения пиков", e)
+        }
+    }
+
+    private fun readPeaksFromFile() {
+        val pf = peaksFile ?: return
+        val bytes = pf.readBytes()
+        val floatCount = bytes.size / 4
+        val buf = java.nio.ByteBuffer.wrap(bytes)
+        buf.order(java.nio.ByteOrder.nativeOrder())
+        val result = FloatArray(floatCount)
+        buf.asFloatBuffer().get(result)
+        peaks = result
+    }
+
+    /** Читает PCM из файла кусками [startFrame, endFrame). */
+    fun readPcm(startFrame: Int, endFrame: Int): FloatArray {
+        val d = dir ?: return FloatArray(0)
+        val totalFrames = frameCount()
+        val s = maxOf(0, startFrame)
+        val e = minOf(endFrame, totalFrames)
+        if (e <= s) return FloatArray(0)
+        return WavReader.readRange(d, s, e)
+    }
+
 }
