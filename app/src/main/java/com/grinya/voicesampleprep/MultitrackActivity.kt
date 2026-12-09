@@ -64,6 +64,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 val r = com.grinya.voicesampleprep.audio.WavReader.read(newestFile)
                 val newClip = com.grinya.voicesampleprep.model.AudioClip(newestFile.name, r.pcm, r.sampleRate)
                 newClip.dir = newestFile
+                newClip.loadPeaks()
                 val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
                 p.tracks.add(newTrack)
                 com.grinya.voicesampleprep.model.ProjectManager.saveProject(p)
@@ -397,15 +398,16 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     val targetLane = maxLane + 1
                     val newClip = com.grinya.voicesampleprep.model.AudioClip(out.name, r.pcm, r.sampleRate)
                     newClip.dir = out
+                    newClip.loadPeaks()
                     val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
                     p.tracks.add(newTrack)
 
                     // 2. Сохраняем проект
                     com.grinya.voicesampleprep.model.ProjectManager.saveProject(p)
 
-                    // 3. Перезагружаем и обновляем UI
+                    // 3. Обновляем UI без полной перезагрузки (чтобы не перечитывать все WAV)
                     isChanged = true
-                    reloadProject()
+                    wave?.setProject(p)
                     Toast.makeText(this, "Трек добавлен", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
@@ -773,6 +775,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     val r = com.grinya.voicesampleprep.audio.WavReader.read(out)
                     val newClip = com.grinya.voicesampleprep.model.AudioClip(out.name, r.pcm, r.sampleRate)
                     newClip.dir = out
+                    newClip.loadPeaks()
                     val newTrack = com.grinya.voicesampleprep.model.ProjectTrack(newClip, 0, targetLane, 0xFFFFB300.toInt())
                     p.tracks.add(newTrack)
 

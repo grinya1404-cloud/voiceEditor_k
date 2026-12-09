@@ -112,6 +112,7 @@ object ProjectManager {
         val r = WavReader.read(dstWav)
         val newClip = AudioClip(dstWav.name, r.pcm, r.sampleRate)
         newClip.dir = dstWav
+        newClip.loadPeaks()
 
         val track = ProjectTrack(newClip, 0, 0, 0xFFFFB300.toInt())
         project.tracks.add(track)

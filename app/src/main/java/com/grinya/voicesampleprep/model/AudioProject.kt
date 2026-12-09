@@ -85,6 +85,7 @@ class AudioProject(
                         val r = com.grinya.voicesampleprep.audio.WavReader.read(file)
                         val clip = AudioClip(snap.clipName, r.pcm, r.sampleRate)
                         clip.dir = file
+                        clip.loadPeaks()
                         val newTrack = ProjectTrack(clip, snap.startOffsetFrames, snap.laneIndex, 0xFFFFB300.toInt())
                         newTrack.isMuted = snap.isMuted
                         newTrack.isSolo = snap.isSolo

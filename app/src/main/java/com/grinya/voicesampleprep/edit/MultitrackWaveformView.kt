@@ -493,8 +493,27 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
         val blockWidthPx = 6f
         val blockGapPx = 2f
-        val totalFrames = clip.frameCount()
-        if (totalFrames <= 0) return
+        val blockSize = AudioClip.PEAK_BLOCK_SIZE
+
+        val clipStartFrame = track.startOffsetFrames
+        val clipEndFrame = clipStartFrame + clip.frameCount()
+
+        val visibleWidth = viewWidth - 2 * paddingPx
+        if (visibleWidth <= 0) return
+        val visibleFrames = visibleWidth * viewFramesPerPixel
+        val viewStart = viewStartFrame
+        val viewEnd = viewStart + visibleFrames
+
+        // Пересечение клипа с видимой областью (в кадрах проекта)
+        val visClipStart = maxOf(clipStartFrame.toDouble(), viewStart.coerceAtLeast(0.0)).toInt()
+        val visClipEnd = minOf(clipEndFrame.toDouble(), viewEnd.coerceAtLeast(0.0)).toInt()
+        if (visClipEnd <= visClipStart) return
+
+        // Локальные фреймы клипа и индексы блоков пиков
+        val localStart = visClipStart - clipStartFrame
+        val localEnd = visClipEnd - clipStartFrame
+        val blockStartIdx = localStart / blockSize
+        val blockEndIdx = localEnd / blockSize
 
         var maxAmp = 0.001f
         for (i in peaks.indices) {
@@ -508,51 +527,37 @@ class MultitrackWaveformView @JvmOverloads constructor(
             style = Paint.Style.FILL
         }
 
-        val visibleWidth = viewWidth - 2 * paddingPx
-        if (visibleWidth <= 0) return
+        // Сколько пикселей экрана занимает один блок пиков (256 фреймов).
+        // При сильном зуме-ауте блоки сжимаются в доли пикселя — рисовать каждый отдельным
+        // drawRect бессмысленно и слишком медленно. Объединяем соседние блоки,
+        // чтобы не более одного прямоугольника на пиксель экрана.
+        val pxPerBlock = blockSize / viewFramesPerPixel
+        val step = if (pxPerBlock >= 1.0) 1 else kotlin.math.ceil(1.0 / pxPerBlock).toInt().coerceAtLeast(1)
 
-        val stepPx = blockWidthPx + blockGapPx
-        val numBlocks = (visibleWidth / stepPx).toInt()
-        val startCanvasX = paddingPx
+        val blockDrawWidthPx = (pxPerBlock * step).coerceAtLeast(1.0).toFloat()
 
-        val blockSize = AudioClip.PEAK_BLOCK_SIZE
+        for (b in blockStartIdx..blockEndIdx step step) {
+            if (b < 0 || b >= blockCount) continue
 
-        for (i in 0 until numBlocks) {
-            val blockCanvasX = startCanvasX + i * stepPx
-            if (blockCanvasX < paddingPx || blockCanvasX > viewWidth - paddingPx) continue
-
-            val localX = blockCanvasX - startX
-            val frameStart = (localX * viewFramesPerPixel).toInt()
-            val frameEnd = ((localX + blockWidthPx) * viewFramesPerPixel).toInt()
-
-            val peakStart = frameStart / blockSize
-            val peakEnd = frameEnd / blockSize
-            if (peakStart < 0 || peakStart >= blockCount) continue
-
-            var minVal = 0f
-            var maxVal = 0f
-            var found = false
-
-            for (p in peakStart until minOf(peakEnd + 1, blockCount)) {
-                val mn = peaks[p * 2]
-                val mx = peaks[p * 2 + 1]
-                if (!found) {
-                    minVal = mn
-                    maxVal = mx
-                    found = true
-                } else {
-                    if (mn < minVal) minVal = mn
-                    if (mx > maxVal) maxVal = mx
-                }
+            // Ищем максимальную амплитуру среди step соседних блоков
+            var blockMaxAmp = 0f
+            for (s in 0 until step) {
+                val bb = b + s
+                if (bb >= blockCount) break
+                val mn = peaks[bb * 2]
+                val mx = peaks[bb * 2 + 1]
+                val a = maxOf(kotlin.math.abs(mn), kotlin.math.abs(mx))
+                if (a > blockMaxAmp) blockMaxAmp = a
             }
 
-            if (found) {
-                val maxAmpInBlock = maxOf(kotlin.math.abs(minVal), kotlin.math.abs(maxVal))
-                val amp = (maxAmpInBlock * gain).coerceIn(0f, 1f)
-                val topY = centerY - (amp * halfH)
-                val botY = centerY + (amp * halfH)
-                canvas.drawRect(blockCanvasX, topY, blockCanvasX + blockWidthPx, botY, paint)
-            }
+            val projectBlockStartFrame = clipStartFrame + b * blockSize
+            val screenX = paddingPx + ((projectBlockStartFrame - viewStart) / viewFramesPerPixel).toFloat()
+            if (screenX < paddingPx || screenX > viewWidth - paddingPx) continue
+
+            val amp = (blockMaxAmp * gain).coerceIn(0f, 1f)
+            val topY = centerY - (amp * halfH)
+            val botY = centerY + (amp * halfH)
+            canvas.drawRect(screenX, topY, screenX + blockDrawWidthPx, botY, paint)
         }
     }
     
