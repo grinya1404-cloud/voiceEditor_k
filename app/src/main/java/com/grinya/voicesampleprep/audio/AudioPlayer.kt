@@ -70,17 +70,20 @@ class AudioPlayer {
                         val framesAdvanced = (elapsedNanos * RATE) / 1_000_000_000L
 
                         val advanced = lastTimestampFrame + framesAdvanced
-                        frameToReport = streamStartFrame + advanced.toInt()
+                        val report = streamStartFrame.toLong() + advanced
+                        frameToReport = report.toInt().coerceAtLeast(0)
                     } else {
-                        val elapsedMs = (System.currentTimeMillis() - playStartTimeMs).toInt()
-                        frameToReport = playStartFrame + (elapsedMs * RATE / 1000)
+                        val elapsedMs = (System.currentTimeMillis() - playStartTimeMs).toLong()
+                        val advancedFrames = (elapsedMs * RATE) / 1000
+                        val advanced = playStartFrame.toLong() + advancedFrames
+                        frameToReport = advanced.toInt().coerceAtLeast(0)
                     }
 
                     if (frameToReport > endFrame) frameToReport = endFrame
                     if (frameToReport < 0) frameToReport = 0
 
-                    currentFrame = frameToReport + startOffsetFrames
-                    listener?.onPosition(currentFrame * 1000 / RATE)
+                    currentFrame = (frameToReport.toLong() + startOffsetFrames).toInt().coerceIn(0, endFrame)
+                    listener?.onPosition((currentFrame.toLong() * 1000 / RATE).toInt())
                     ui.postDelayed(this, 16)
                 }
             }
@@ -235,7 +238,7 @@ class AudioPlayer {
                         if (myGeneration != playGeneration) return@post
                         listener?.let {
                             it.onStateChanged(false)
-                            it.onPosition(currentFrame * 1000 / RATE)
+                            it.onPosition((currentFrame.toLong() * 1000 / RATE).toInt())
                             if (currentFrame >= endFrame) it.onEnded()
                         }
                     }
@@ -321,7 +324,7 @@ class AudioPlayer {
                         if (myGeneration != playGeneration) return@post
                         listener?.let {
                             it.onStateChanged(false)
-                            it.onPosition(currentFrame * 1000 / RATE)
+                            it.onPosition((currentFrame.toLong() * 1000 / RATE).toInt())
                             if (currentFrame >= endFrame) it.onEnded()
                         }
                     }
@@ -341,8 +344,9 @@ class AudioPlayer {
         playGeneration++
         ui.removeCallbacks(positionTick)
 
-        val elapsedMs = (System.currentTimeMillis() - playStartTimeMs).toInt()
-        currentFrame = minOf(playStartFrame + (elapsedMs * RATE / 1000), endFrame)
+        val elapsedMs = (System.currentTimeMillis() - playStartTimeMs).toLong()
+        val advancedFrames = (elapsedMs * RATE) / 1000
+        currentFrame = (playStartFrame.toLong() + advancedFrames).toInt().coerceIn(0, endFrame)
 
         listener?.onStateChanged(false)
     }
@@ -354,7 +358,7 @@ class AudioPlayer {
     }
 
     private fun notifyPosition() {
-        listener?.onPosition((currentFrame + startOffsetFrames) * 1000 / RATE)
+        listener?.onPosition(((currentFrame.toLong() + startOffsetFrames) * 1000 / RATE).toInt())
     }
 
     fun release() {
