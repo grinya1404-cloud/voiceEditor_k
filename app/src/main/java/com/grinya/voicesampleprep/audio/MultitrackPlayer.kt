@@ -35,7 +35,9 @@ class MultitrackPlayer {
         override fun run() {
             if (playing && listener != null) {
                 val frame = currentFrame
-                listener?.onPosition(frame * 1000 / sampleRate)
+                // Long, иначе currentFrame * 1000 переполняет Int на длинных файлах (>35 сек)
+                val positionMs = (frame.toLong() * 1000) / sampleRate
+                listener?.onPosition(positionMs.toInt())
                 ui.postDelayed(this, 16)
             }
         }
@@ -50,7 +52,7 @@ class MultitrackPlayer {
         this.sampleRate = project.sampleRate
         val minOffset = project.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
         this.shift = if (minOffset < 0) -minOffset else 0
-        val maxEnd = project.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.frameCount() } ?: 0
+        val maxEnd = project.tracks.maxOfOrNull { it.startOffsetFrames + it.clip.effectiveFrameCount() } ?: 0
         this.totalFrames = maxEnd + shift
     }
 
@@ -106,7 +108,7 @@ class MultitrackPlayer {
                     if (track.isMuted && !track.isSolo) continue
 
                     val trackStart = track.startOffsetFrames + shift
-                    val trackEnd = trackStart + track.clip.frameCount()
+                    val trackEnd = trackStart + track.clip.effectiveFrameCount()
 
                     val overlapStart = max(bufferFrame, trackStart)
                     val overlapEnd = min(chunkEnd, trackEnd)
@@ -146,9 +148,8 @@ class MultitrackPlayer {
                     written += w
                 }
 
-                // Обновляем позицию для отображения
-                currentFrame = bufferFrame - shift + chunkLen
-                listener?.onPosition(currentFrame * 1000 / sampleRate)
+                // Позиция для отображения: bufferFrame уже в глобальных координатах с shift
+                currentFrame = bufferFrame - shift
                 bufferFrame = chunkEnd
             }
 
@@ -204,9 +205,9 @@ class MultitrackPlayer {
         currentFrame = frame
         if (wasPlaying) {
             playFrom(frame) // playFrom сам прибавит shift
-        } else {
-            listener?.onPosition(frame * 1000 / sampleRate)
         }
+        // Когда не играет — не уведомляем listener через onPosition (теряется точность мс↔кадры на длинных файлах).
+        // Playhead выставляется вызывающим кодом напрямую в wave?.setPlayheadFrame.
     }
 
     fun getCurrentFrame(): Int = currentFrame

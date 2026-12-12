@@ -120,8 +120,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     val sr = p.sampleRate
                     if (sr <= 0) return
                     val frame = positionMs.toLong() * sr / 1000
-                    val autoScroll = mtPlayer?.isPlaying() == true
-                    wave?.setPlayheadFrame(frame.toInt(), autoScroll = autoScroll)
+                    // Автоскролл: сдвигаем view только если playhead уперся в правый или левый край экрана
+                    wave?.setPlayheadFrame(frame.toInt(), autoScroll = true)
                 }
                 override fun onEnded() {
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
@@ -419,8 +419,11 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     override fun onSeek(frame: Int) {
-        mtPlayer?.seekToFrame(frame.coerceAtLeast(0)) // <-- Без shift
-        wave?.setCursorFrame(frame.coerceAtLeast(0))
+        val f = frame.coerceAtLeast(0)
+        mtPlayer?.seekToFrame(f)
+        // Устанавливаем playhead напрямую с точным кадром, без прохода через мс (иначе теряется точность на длинных файлах)
+        wave?.setPlayheadFrame(f, autoScroll = false)
+        wave?.setCursorFrame(f)
     }
 
     override fun onTrackMoveStarted() {

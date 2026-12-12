@@ -37,7 +37,12 @@ class AudioClip(
 
     fun frameCount(): Int = pcm.size / CHANNELS
 
-    fun durationSec(): Double = frameCount() / sampleRate.toDouble()
+    /** Реальная длительность клипа в фреймах: из PCM, если он в памяти, иначе из пиков (блоки × 256). */
+    fun effectiveFrameCount(): Int {
+        return if (pcm.isEmpty()) (peaks?.size ?: 0) / 2 * PEAK_BLOCK_SIZE else frameCount()
+    }
+
+    fun durationSec(): Double = effectiveFrameCount() / sampleRate.toDouble()
 
     // ---------- операции ----------
 
@@ -590,6 +595,52 @@ class AudioClip(
         savePeaksToFile()
     }
 
+    fun generatePeaksFromFile() {
+        android.util.Log.d("PEAKS", "generatePeaksFromFile для ${dir?.name}")
+        val d = dir ?: return
+        peaksFile = File(d.absolutePath + ".peaks")
+
+        if (peaksFile?.exists() == true) {
+            try {
+                readPeaksFromFile()
+                android.util.Log.d("PEAKS", "Пики загружены из файла для ${d.name}")
+                return
+            } catch (e: Exception) {
+                android.util.Log.e("PEAKS", "Ошибка чтения пиков", e)
+            }
+        }
+
+        try {
+            val r = WavReader.read(d)
+            val pcm = r.pcm
+            val frames = pcm.size / 2
+            if (frames == 0) return
+
+            val blockCount = (frames + PEAK_BLOCK_SIZE - 1) / PEAK_BLOCK_SIZE
+            val result = FloatArray(blockCount * 2)
+            for (b in 0 until blockCount) {
+                val start = b * PEAK_BLOCK_SIZE
+                val end = minOf(start + PEAK_BLOCK_SIZE, frames)
+                var minVal = 0f
+                var maxVal = 0f
+                for (f in start until end) {
+                    val l = pcm[f * 2]
+                    val rr = pcm[f * 2 + 1]
+                    val mix = (l + rr) * 0.5f
+                    if (mix < minVal) minVal = mix
+                    if (mix > maxVal) maxVal = mix
+                }
+                result[b * 2] = minVal
+                result[b * 2 + 1] = maxVal
+            }
+            peaks = result
+            savePeaksToFile()
+            android.util.Log.d("PEAKS", "Сгенерировано пиков: $blockCount для ${d.name}")
+        } catch (e: Exception) {
+            android.util.Log.e("PEAKS", "Ошибка генерации пиков для ${d.name}", e)
+        }
+    }
+
     private fun savePeaksToFile() {
         val pf = peaksFile ?: return
         val p = peaks ?: return
@@ -619,7 +670,7 @@ class AudioClip(
     /** Читает PCM из файла кусками [startFrame, endFrame). */
     fun readPcm(startFrame: Int, endFrame: Int): FloatArray {
         val d = dir ?: return FloatArray(0)
-        val totalFrames = frameCount()
+        val totalFrames = effectiveFrameCount()
         val s = maxOf(0, startFrame)
         val e = minOf(endFrame, totalFrames)
         if (e <= s) return FloatArray(0)

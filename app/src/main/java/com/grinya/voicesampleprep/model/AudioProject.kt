@@ -15,7 +15,15 @@ class AudioProject(
     /** Длина всего проекта в фреймах (с учетом смещений). */
     fun totalFrames(): Int {
         if (tracks.isEmpty()) return 0
-        return tracks.maxOf { it.startOffsetFrames + it.clip.frameCount() }
+        return tracks.maxOf { track ->
+            val clip = track.clip
+            val length = if (clip.pcm.isEmpty()) {
+                (clip.peaks?.size ?: 0) / 2 * AudioClip.PEAK_BLOCK_SIZE
+            } else {
+                clip.frameCount()
+            }
+            track.startOffsetFrames + length
+        }
     }
 
     /** Количество уникальных Lane'ов (строк). */

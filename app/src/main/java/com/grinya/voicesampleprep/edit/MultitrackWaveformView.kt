@@ -228,7 +228,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
             for (track in p.tracks) {
                 if (track.laneIndex == laneIndex) {
                     val trackStartX = paddingPx + ((track.startOffsetFrames - viewStartFrame) / viewFramesPerPixel).toFloat()
-                    val trackWidthPx = track.clip.frameCount() / viewFramesPerPixel
+                    val trackWidthPx = track.clip.effectiveFrameCount() / viewFramesPerPixel
                     val trackEndX = trackStartX + trackWidthPx
                     if (x >= trackStartX && x <= trackEndX) return track
                 }
@@ -279,6 +279,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     val frame = ((e.x - paddingPx) * viewFramesPerPixel + viewStartFrame).toInt()
                     cursorFrame = frame
                     listener?.onSeek(frame)
+                    cursorFrame = frame
                     invalidate()
                     return true
                 }
@@ -418,6 +419,8 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val cursorX = paddingPx + ((cursorFrame - viewStartFrame) / viewFramesPerPixel).toFloat()
         canvas.drawLine(cursorX, 0f, cursorX, (h - rulerHeightPx).toFloat(), pCursor)
 
+
+
         canvas.restore()
     }
 
@@ -496,7 +499,9 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val blockSize = AudioClip.PEAK_BLOCK_SIZE
 
         val clipStartFrame = track.startOffsetFrames
-        val clipEndFrame = clipStartFrame + clip.frameCount()
+        // Длина клипа без PCM в памяти: если pcm пуст, берём длину из пиков (блоки × 256 фреймов)
+        val clipFrameCount = if (clip.pcm.isEmpty()) (clip.peaks?.size ?: 0) / 2 * AudioClip.PEAK_BLOCK_SIZE else clip.frameCount()
+        val clipEndFrame = clipStartFrame + clipFrameCount
 
         val visibleWidth = viewWidth - 2 * paddingPx
         if (visibleWidth <= 0) return

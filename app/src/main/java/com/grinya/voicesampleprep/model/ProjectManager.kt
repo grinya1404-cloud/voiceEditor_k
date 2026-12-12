@@ -18,15 +18,14 @@ object ProjectManager {
         var maxLane = -1
 
         for (f in files) {
-            val r = WavReader.read(f)
-            val clip = AudioClip(f.name, r.pcm, r.sampleRate)
+            // Не грузим PCM, создаем клип с пустым массивом
+            val clip = AudioClip(f.name, FloatArray(0), 48000)
             clip.dir = f
-            clip.loadPeaks() // <-- Загружаем/генерируем пики
+            clip.generatePeaksFromFile() // Загружаем/генерируем пики
 
             val baseName = f.nameWithoutExtension
             val prefix = baseName.substringBeforeLast('_', baseName)
 
-            // Если есть сохранённый lane, берем его, иначе определяем по префиксу
             val savedState = savedStates[f.name]
             val lane = savedState?.lane ?: run {
                 laneMap.getOrPut(prefix) {
@@ -109,14 +108,13 @@ object ProjectManager {
 
         // Создаем AudioProject
         val project = AudioProject(projectName, projectDir)
-        val r = WavReader.read(dstWav)
-        val newClip = AudioClip(dstWav.name, r.pcm, r.sampleRate)
+        val newClip = AudioClip(dstWav.name, FloatArray(0), 48000)
         newClip.dir = dstWav
-        newClip.loadPeaks()
+        newClip.generatePeaksFromFile()
 
         val track = ProjectTrack(newClip, 0, 0, 0xFFFFB300.toInt())
         project.tracks.add(track)
-        project.sampleRate = newClip.sampleRate
+        project.sampleRate = 48000
 
         return project
     }
