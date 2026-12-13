@@ -142,6 +142,19 @@
             app:tint="@color/onSurface" />
     </LinearLayout>
 
+    <!-- Время воспроизведения -->
+    <TextView
+        android:id="@+id/txtTime"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:text="0:00 / 0:00"
+        android:textSize="14sp"
+        android:textColor="@color/onSurface"
+        android:background="#1A1A1A1E"
+        android:padding="4dp" />
+
     <!-- Добавить трек -->
     <Button
         android:id="@+id/btnAddTrack"

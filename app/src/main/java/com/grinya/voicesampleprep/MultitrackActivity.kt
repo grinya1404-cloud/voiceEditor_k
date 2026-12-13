@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import android.widget.ImageButton
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +23,7 @@ import com.grinya.voicesampleprep.model.BankManager
 import com.grinya.voicesampleprep.model.ProjectManager
 import com.grinya.voicesampleprep.model.ProjectTrack
 import com.grinya.voicesampleprep.util.AudioInfoDialog
+import com.grinya.voicesampleprep.util.TimeFormat
 import java.io.File
 import java.io.FileOutputStream
 
@@ -31,6 +33,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     private var project: AudioProject? = null
     private var activeTrack: ProjectTrack? = null
     private var mtPlayer: MultitrackPlayer? = null
+    private var txtTime: TextView? = null
 
     private var isChanged = false
     private var isEditMode = false
@@ -103,6 +106,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         wave = findViewById(R.id.waveMultitrack)
         wave?.setListener(this)
         wave?.setProject(project)
+        txtTime = findViewById(R.id.txtTime)
         val p = project
         if (p != null) {
             val minOffset = p.tracks.minOfOrNull { it.startOffsetFrames } ?: 0
@@ -122,6 +126,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     val frame = positionMs.toLong() * sr / 1000
                     // Автоскролл: сдвигаем view только если playhead уперся в правый или левый край экрана
                     wave?.setPlayheadFrame(frame.toInt(), autoScroll = true)
+                    txtTime?.text = updateTimeText(frame.toInt(), p.totalFrames())
                 }
                 override fun onEnded() {
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
@@ -871,6 +876,14 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         wave?.refreshProject(project)
         project?.let { mtPlayer?.prepare(it) }
         updateTrackButtons()
+    }
+
+    /** Форматирует время воспроизведения: "текущее / всего". Без переполнения Int на длинных файлах. */
+    private fun updateTimeText(curFrame: Int, totalFrames: Int): String {
+        val sr = project?.sampleRate ?: 1
+        val curMs = ((curFrame.toLong() * 1000) / sr).toInt()
+        val totalMs = ((totalFrames.toLong() * 1000) / sr).toInt()
+        return "${TimeFormat.formatMs(curMs)} / ${TimeFormat.formatMs(totalMs)}"
     }
 
     override fun onStop() {
