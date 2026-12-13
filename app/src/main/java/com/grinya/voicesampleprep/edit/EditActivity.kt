@@ -594,7 +594,7 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
         .setView(input).setPositiveButton(R.string.ok) { _, _ ->
             val ms = input.text.toString().trim().toIntOrNull()
             if (ms != null) {
-                val frames = Math.max(1, ms * c.sampleRate / 1000)
+                val frames = Math.max(1, ((ms.toLong() * c.sampleRate) / 1000).toInt().coerceAtLeast(1))
                 if (useSel) {
                     if (fadeIn) c.fadeInRange(w.getSelStart(), w.getSelEnd(), frames, applyL(),
                         applyR())
@@ -667,7 +667,7 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
             Toast.makeText(this, "Маркеров нет", Toast.LENGTH_SHORT).show()
             return
         }
-        val items = c.markers.map { TimeFormat.formatMs(it * 1000 / c.sampleRate) }
+        val items = c.markers.map { TimeFormat.formatMs(((it.toLong() * 1000) / c.sampleRate).toInt()) }
         AlertDialog.Builder(this).setTitle("Маркеры (${c.markers.size})")
         .setItems(items.toTypedArray()) { _, which ->
             val frame = c.markers[which]
@@ -716,8 +716,8 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
     private fun updateTimeLabel() {
         val c = clip ?: return
         val p = player ?: return
-        val curMs = p.getCurrentFrame() * 1000 / c.sampleRate
-        val totalMs = c.frameCount() * 1000 / c.sampleRate
+        val curMs = ((p.getCurrentFrame().toLong() * 1000) / c.sampleRate).toInt()
+        val totalMs = ((c.frameCount().toLong() * 1000) / c.sampleRate).toInt()
         txtTime.text = "${TimeFormat.formatMs(curMs)} / ${TimeFormat.formatMs(totalMs)}"
     }
 
@@ -821,7 +821,7 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
             return
         }
 
-        val time = TimeFormat.formatMs(frame * 1000 / c.sampleRate)
+        val time = TimeFormat.formatMs(((frame.toLong() * 1000) / c.sampleRate).toInt())
         val hasInterval = c.exportIntervals.any { it[0] == frame || it[1] == frame }
 
         val options = ArrayList<String>()
@@ -874,8 +874,8 @@ class EditActivity : AppCompatActivity(), AudioPlayer.Listener, WaveformView.Lis
     override fun onIntervalLongPressed(startFrame: Int, endFrame: Int) {
         val c = clip ?: return
         val w = wave ?: return
-        val timeStart = TimeFormat.formatMs(startFrame * 1000 / c.sampleRate)
-        val timeEnd = TimeFormat.formatMs(endFrame * 1000 / c.sampleRate)
+        val timeStart = TimeFormat.formatMs(((startFrame.toLong() * 1000) / c.sampleRate).toInt())
+        val timeEnd = TimeFormat.formatMs(((endFrame.toLong() * 1000) / c.sampleRate).toInt())
 
         AlertDialog.Builder(this).setTitle("Интервал $timeStart – $timeEnd")
         .setItems(arrayOf("Проиграть", "Удалить", "Экспортировать", "В банк", "Инфо"))
