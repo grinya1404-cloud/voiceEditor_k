@@ -34,6 +34,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     private var activeTrack: ProjectTrack? = null
     private var mtPlayer: MultitrackPlayer? = null
     private var txtTime: TextView? = null
+    /** Позиция паузы, с которой продолжить воспроизведение (0 — начать с курсора). */
+    private var pausePositionFrames = 0
 
     private var isChanged = false
     private var isEditMode = false
@@ -139,6 +141,10 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                     val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
                     findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.btnPlay)
                     .setImageResource(icon)
+                    // При паузе запоминаем позицию остановки, чтобы 다음 Play продолжал с этого места
+                    if (!playing) {
+                        mtPlayer?.let { pausePositionFrames = it.getCurrentFrame().coerceAtLeast(0) }
+                    }
                 }
         })
 
@@ -192,8 +198,9 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
             if (mtPlayer?.isPlaying() == true) {
                 mtPlayer?.pause()
             } else {
-                val cursor = wave?.getCursorFrame() ?: 0
-                val target = if (cursor > 0) cursor else 0
+                // Продолжаем с места паузы, если была; иначе с курсора
+                val target = if (pausePositionFrames > 0) pausePositionFrames else (wave?.getCursorFrame() ?: 0)
+                pausePositionFrames = 0
                 mtPlayer?.playFrom(target)
             }
         }
@@ -338,10 +345,12 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         .setTitle("Удалить трек?")
         .setMessage(track.displayName)
         .setPositiveButton("Удалить") { _, _ ->
-            pushUndo() // Снапшот ДО удаления
+            pushUndo() // Снапшот ДО удаления (файл остаётся на месте — undo восстановит трек)
             project?.tracks?.remove(track)
+            // Не удаляем файл физически и не сохраняем на диск сразу.
+            // Изменения применятся только после нажатия кнопки "Сохранить".
             isChanged = true
-            refreshView() // Перерисовываем (без сохранения на диск)
+            refreshView() // Перерисовываем без сохранения
         }.setNegativeButton("Отмена", null).show()
     }
 
@@ -429,6 +438,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
         // Устанавливаем playhead напрямую с точным кадром, без прохода через мс (иначе теряется точность на длинных файлах)
         wave?.setPlayheadFrame(f, autoScroll = false)
         wave?.setCursorFrame(f)
+        // Ручной тап перебивает позицию паузы
+        pausePositionFrames = 0
     }
 
     override fun onTrackMoveStarted() {

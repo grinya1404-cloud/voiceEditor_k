@@ -121,6 +121,17 @@ object ProjectManager {
 
     fun saveProject(project: AudioProject) {
         val dir = project.dir ?: return
+
+        // Синхронизируем файлы в папке проекта с треками проекта:
+        // удаляем WAV-файлы, для которых нет треков (т.к. удаление трека не трогало файл,
+        // чтобы undo мог его восстановить)
+        val liveFileNames = project.tracks.map { it.clip.name }.toSet()
+        dir.listFiles { f -> f.isFile && f.name.lowercase().endsWith(".wav") }?.forEach { f ->
+            if (f.name !in liveFileNames) {
+                f.delete()
+            }
+        }
+
         val jsonFile = File(dir, "project.json")
         try {
             jsonFile.writeText(buildString {
