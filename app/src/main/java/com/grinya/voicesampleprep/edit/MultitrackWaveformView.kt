@@ -589,11 +589,6 @@ class MultitrackWaveformView @JvmOverloads constructor(
         }
         val gain = (1.0f / maxAmp).coerceIn(1.0f, 4.0f)
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            style = Paint.Style.FILL
-        }
-
         // Сколько пикселей экрана занимает один блок пиков (256 фреймов).
         // При сильном зуме-ауте блоки сжимаются в доли пикселя — рисовать каждый отдельным
         // drawRect бессмысленно и слишком медленно. Объединяем соседние блоки,
@@ -602,6 +597,8 @@ class MultitrackWaveformView @JvmOverloads constructor(
         val step = if (pxPerBlock >= 1.0) 1 else kotlin.math.ceil(1.0 / pxPerBlock).toInt().coerceAtLeast(1)
 
         val blockDrawWidthPx = (pxPerBlock * step).coerceAtLeast(1.0).toFloat()
+
+        pWaveBlock.color = color
 
         for (b in blockStartIdx..blockEndIdx step step) {
             if (b < 0 || b >= blockCount) continue
@@ -624,7 +621,7 @@ class MultitrackWaveformView @JvmOverloads constructor(
             val amp = (blockMaxAmp * gain).coerceIn(0f, 1f)
             val topY = centerY - (amp * halfH)
             val botY = centerY + (amp * halfH)
-            canvas.drawRect(screenX, topY, screenX + blockDrawWidthPx, botY, paint)
+            canvas.drawRect(screenX, topY, screenX + blockDrawWidthPx, botY, pWaveBlock)
         }
     }
     
