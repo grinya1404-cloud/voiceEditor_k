@@ -299,6 +299,7 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
 
     // --- Выбор трека и меню ---
     override fun onTrackSelected(track: ProjectTrack) {
+        // Тап — берём первый наложенный трек, без диалога
         activeTrack = track
         val btnL = findViewById<Button>(R.id.btnL)
         btnL.backgroundTintList = android.content.res.ColorStateList.valueOf(
@@ -310,6 +311,28 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     override fun onTrackLongPressed(track: ProjectTrack) {
         activeTrack = track
         showTrackActions(track)
+    }
+
+    override fun onTrackLongPressedAmbiguous(tracks: List<ProjectTrack>, touchX: Float, touchY: Float) {
+        // Несколько наложенных на одной дорожке — предложить выбрать
+        val names = tracks.mapIndexed { i, t -> "${i + 1}. ${t.displayName}" }.toTypedArray()
+        AlertDialog.Builder(this)
+        .setTitle("Выберите трек (${tracks.size})")
+        .setItems(names) { _, which ->
+            val track = tracks[which]
+            activeTrack = track
+            wave?.invalidate()
+            if (isEditMode) {
+                // В режиме перемещения — начинаем тащить выбранный трек
+                onTrackMoveStarted()
+                wave?.startDragging(track, touchX)
+                wave?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            } else {
+                showTrackActions(track)
+            }
+        }
+        .setNegativeButton("Отмена", null)
+        .show()
     }
 
     private fun showTrackActions(track: ProjectTrack) {
@@ -835,8 +858,8 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
                 // Существующая дорожка
                 track.laneIndex = which
             }
-            isChanged = false
-            ProjectManager.saveProject(p)
+            isChanged = true
+            // Не сохраняем сразу — применится после нажатия кнопки "Сохранить"
             wave?.invalidate()
             Toast.makeText(this, "Перенесено на дорожку ${track.laneIndex + 1}", Toast.LENGTH_SHORT).show()
         }

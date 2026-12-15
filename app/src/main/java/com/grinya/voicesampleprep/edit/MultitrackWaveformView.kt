@@ -25,6 +25,8 @@ class MultitrackWaveformView @JvmOverloads constructor(
     interface Listener {
         fun onTrackSelected(track: ProjectTrack)
         fun onTrackLongPressed(track: ProjectTrack)
+        /** Несколько наложенных на одной дорожке в точке (touchX, touchY). */
+        fun onTrackLongPressedAmbiguous(tracks: List<ProjectTrack>, touchX: Float, touchY: Float)
         fun onSeek(frame: Int)
         fun onTrackMoved()
         fun onTrackMoveStarted()
@@ -97,6 +99,24 @@ class MultitrackWaveformView @JvmOverloads constructor(
         textSize = 14f * resources.displayMetrics.density
         typeface = android.graphics.Typeface.DEFAULT_BOLD
     }
+    /** Кисть для имени трека (обводка). Создаётся один раз. */
+    private val pTrackNameStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF000000.toInt()
+        textSize = 14f * resources.displayMetrics.density
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * resources.displayMetrics.density
+    }
+    /** Кисть для подсветки зон пересечения треков. */
+    private val pOverlap = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x7700FF00.toInt()
+        style = Paint.Style.FILL
+    }
+    /** Кисть для рисования блоков волны (цвет перезаписывается перед каждым блоком). */
+    private val pWaveBlock = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
 
     init {
         setBackgroundColor(0xFF0E0E10.toInt())
@@ -127,17 +147,30 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     return true
                 }
                 override fun onLongPress(e: MotionEvent) {
-                    val track = findTrackAt(e.x, e.y) ?: return
-                    activeTrack = track
-                    invalidate()
-                    if (isEditMode) {
-                        listener?.onTrackMoveStarted() // <-- Снапшот ДО сдвига
-                        draggingTrack = track
-                        dragStartOffset = track.startOffsetFrames
-                        dragStartTouchX = e.x
-                        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    val tracks = findTracksAt(e.x, e.y)
+                    if (tracks.isEmpty()) return
+                    val track = if (tracks.size == 1) {
+                        // Один трек — выбираем сразу
+                        tracks.first()
                     } else {
-                        listener?.onTrackLongPressed(track)
+                        // Несколько наложенных — диалог выбора покажет активность
+                        null
+                    }
+                    if (track != null) {
+                        activeTrack = track
+                        invalidate()
+                        if (isEditMode) {
+                            listener?.onTrackMoveStarted()
+                            draggingTrack = track
+                            dragStartOffset = track.startOffsetFrames
+                            dragStartTouchX = e.x
+                            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        } else {
+                            listener?.onTrackLongPressed(track)
+                        }
+                    } else {
+                        // Несколько наложенных — диалог выбора в активности (с координатами для редактирования)
+                        listener?.onTrackLongPressedAmbiguous(tracks, e.x, e.y)
                     }
                 }
         })
@@ -218,23 +251,25 @@ class MultitrackWaveformView @JvmOverloads constructor(
         if (viewStartFrame > maxStart) viewStartFrame = maxStart
     }
 
-    private fun findTrackAt(x: Float, y: Float): ProjectTrack? {
-        val p = project ?: return null
+    /** Найти все треки на одной дорожке в точке (x, y). Возвращает отсортированный по startOffsetFrames список. */
+    private fun findTracksAt(x: Float, y: Float): List<ProjectTrack> {
+        val p = project ?: return emptyList()
         val lanes = p.laneCount()
         val laneHeight = (height - rulerHeightPx).toFloat() / lanes
         val laneIndex = ((y - rulerHeightPx) / laneHeight).toInt()
 
+        val found = mutableListOf<ProjectTrack>()
         if (laneIndex in 0 until lanes) {
             for (track in p.tracks) {
                 if (track.laneIndex == laneIndex) {
                     val trackStartX = paddingPx + ((track.startOffsetFrames - viewStartFrame) / viewFramesPerPixel).toFloat()
                     val trackWidthPx = track.clip.effectiveFrameCount() / viewFramesPerPixel
                     val trackEndX = trackStartX + trackWidthPx
-                    if (x >= trackStartX && x <= trackEndX) return track
+                    if (x >= trackStartX && x <= trackEndX) found.add(track)
                 }
             }
         }
-        return null
+        return found.sortedBy { it.startOffsetFrames }
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -262,12 +297,12 @@ class MultitrackWaveformView @JvmOverloads constructor(
                     return true
                 }
 
-                // Выбор активного трека
-                val track = findTrackAt(e.x, e.y)
-                if (track != null) {
-                    activeTrack = track
+                // Выбор активного трека (тап — берём первый наложенный, без диалога)
+                val tracks = findTracksAt(e.x, e.y)
+                if (tracks.isNotEmpty()) {
+                    activeTrack = tracks.first()
                     invalidate()
-                    listener?.onTrackSelected(track)
+                    listener?.onTrackSelected(tracks.first())
                 }
                 // Курсор НЕ ставим здесь (только при коротком тапе в ACTION_UP)
                 return true
@@ -383,28 +418,55 @@ class MultitrackWaveformView @JvmOverloads constructor(
 
             drawWaveformBlocks(canvas, track, trackStartX, laneCenterY, halfH, w, waveColor)
             // Рисуем текст в точке начала волны, но не левее paddingPx
-            // Текст с обводкой (привязан к началу волны)
             val textX = trackStartX + 4f
             val textY = laneTop + 20f * resources.displayMetrics.density
 
-            // Обводка (черная, толстая)
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF000000.toInt()
-                textSize = 14f * resources.displayMetrics.density
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                style = Paint.Style.STROKE
-                strokeWidth = 3f * resources.displayMetrics.density
-            }
-            canvas.drawText(track.displayName, textX, textY, strokePaint)
+            // Обводка
+            pTrackNameStroke.color = 0xFF000000.toInt()
+            canvas.drawText(track.displayName, textX, textY, pTrackNameStroke)
 
-            // Заливка (цвет в зависимости от состояния)
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = waveColor
-                textSize = 14f * resources.displayMetrics.density
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                style = Paint.Style.FILL
+            // Заливка цветом волны
+            pTrackName.color = waveColor
+            canvas.drawText(track.displayName, textX, textY, pTrackName)
+        }
+
+        // Подсветка пересечений треков на одной дорожке (чтобы не потерять одну волну за другой)
+        pOverlap.color = 0x7700FF00.toInt()
+        // Группируем треки по дорожке без аллокаций: проверяем пары напрямую
+        val laneTracks = mutableListOf<MutableList<ProjectTrack>>()
+        p.tracks.forEach { t ->
+            while (laneTracks.size <= t.laneIndex) laneTracks.add(mutableListOf())
+            laneTracks[t.laneIndex].add(t)
+        }
+        for (laneIndex in laneTracks.indices) {
+            val tracksOnLane = laneTracks[laneIndex]
+            if (tracksOnLane.size < 2) continue
+            val laneTop = laneIndex * laneHeight
+            for (i in tracksOnLane.indices) {
+                for (j in i + 1 until tracksOnLane.size) {
+                    val t1 = tracksOnLane[i]
+                    val t2 = tracksOnLane[j]
+                    val s1 = t1.startOffsetFrames
+                    val e1 = s1 + t1.clip.effectiveFrameCount()
+                    val s2 = t2.startOffsetFrames
+                    val e2 = s2 + t2.clip.effectiveFrameCount()
+                    val overlapStart = maxOf(s1, s2)
+                    val overlapEnd = minOf(e1, e2)
+                    if (overlapEnd > overlapStart) {
+                        val startX = paddingPx + ((overlapStart - viewStartFrame) / viewFramesPerPixel).toFloat()
+                        val endX = paddingPx + ((overlapEnd - viewStartFrame) / viewFramesPerPixel).toFloat()
+                        if (endX > paddingPx && startX < w - paddingPx) {
+                            canvas.drawRect(
+                                startX.coerceAtLeast(paddingPx.toFloat()),
+                                laneTop,
+                                endX.coerceAtMost((w - paddingPx).toFloat()),
+                                laneTop + laneHeight,
+                                pOverlap
+                            )
+                        }
+                    }
+                }
             }
-            canvas.drawText(track.displayName, textX, textY, fillPaint)
         }
 
         // Центральная линия
@@ -586,4 +648,12 @@ class MultitrackWaveformView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Начать перетаскивание указанного трека из диалога ambiguous (вызов из активности). */
+    fun startDragging(track: ProjectTrack, startTouchX: Float) {
+        activeTrack = track
+        draggingTrack = track
+        dragStartOffset = track.startOffsetFrames
+        dragStartTouchX = startTouchX
+        invalidate()
+    }
 }
