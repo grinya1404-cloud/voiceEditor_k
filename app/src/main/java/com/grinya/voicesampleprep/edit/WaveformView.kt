@@ -141,7 +141,7 @@ class WaveformView @JvmOverloads constructor(
     private val wavePath = Path()
     private val tmpRect = RectF()
 
-    private val longPressRunnable = Runnable {
+    private val longPressRunnable: Runnable = Runnable {
         if (downIntervalStart != -1) {
             listener?.onIntervalLongPressed(downIntervalStart, downIntervalEnd)
             longPressActivated = true

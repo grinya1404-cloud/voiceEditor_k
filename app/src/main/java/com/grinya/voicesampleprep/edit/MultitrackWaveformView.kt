@@ -153,23 +153,25 @@ class MultitrackWaveformView @JvmOverloads constructor(
                         // Один трек — выбираем сразу
                         tracks.first()
                     } else {
-                        // Несколько наложенных — диалог выбора покажет активность
+                        // Несколько наложенных — диалог выбора в активности
                         null
                     }
                     if (track != null) {
                         activeTrack = track
                         invalidate()
                         if (isEditMode) {
+                            // В режиме редактирования — начинаем перемещение трека
                             listener?.onTrackMoveStarted()
                             draggingTrack = track
                             dragStartOffset = track.startOffsetFrames
                             dragStartTouchX = e.x
                             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                         } else {
+                            // Вне режима редактирования — контекстное меню
                             listener?.onTrackLongPressed(track)
                         }
                     } else {
-                        // Несколько наложенных — диалог выбора в активности (с координатами для редактирования)
+                        // Несколько наложенных — диалог выбора в активности
                         listener?.onTrackLongPressedAmbiguous(tracks, e.x, e.y)
                     }
                 }

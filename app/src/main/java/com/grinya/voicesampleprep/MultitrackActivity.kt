@@ -359,7 +359,18 @@ class MultitrackActivity : AppCompatActivity(), MultitrackWaveformView.Listener 
     }
 
     private fun openEditor(track: ProjectTrack) {
-        EditActivityHolder.current = track.clip
+        val clip = track.clip
+        // Загружаем PCM из файла для редактирования (в мультитреке PCM пуст, чтобы не держать в памяти)
+        val file = clip.dir
+        if (clip.pcm.isEmpty() && file != null && file.exists()) {
+            try {
+                val r = com.grinya.voicesampleprep.audio.WavReader.read(file)
+                clip.pcm = r.pcm
+            } catch (e: Exception) {
+                android.util.Log.e("MULTITRACK", "Не удалось загрузить PCM для редактирования", e)
+            }
+        }
+        EditActivityHolder.current = clip
         startActivity(Intent(this, com.grinya.voicesampleprep.edit.EditActivity::class.java))
     }
 
